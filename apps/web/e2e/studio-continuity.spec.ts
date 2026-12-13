@@ -84,6 +84,14 @@ test("login holds one HD decoder, pauses, skips and advances without replaying a
   await page.getByRole("button", { name: "继续播放背景" }).click();
   await expect(video).toHaveJSProperty("paused", false);
   const second = await video.getAttribute("src");
+  await expect
+    .poll(
+      () => video.evaluate((v: HTMLVideoElement) => Number.isFinite(v.duration) && v.duration > 1),
+      {
+        timeout: 15_000,
+      },
+    )
+    .toBe(true);
   await video.evaluate((v: HTMLVideoElement) => {
     v.currentTime = v.duration - 0.15;
   });
