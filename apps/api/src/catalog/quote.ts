@@ -37,6 +37,18 @@ export class GenerationQuoteService {
     private readonly options: { now?: () => number; quoteTtlMs?: number } = {},
   ) {}
 
+  /**
+   * 该模型的参考视频是否按秒加收。只有加收的模型才需要为了报价去实测素材时长；
+   * 目录明确写「不收费 / 本身不计费」的模型（S-2.0/2.5）若也实测，会把免费秒数
+   * 算进账单，变成多收。判定口径与目录发布的一致：
+   * 1. 单独发布参考视频每秒费率（可灵、Gemini Omni）——一定加收；
+   * 2. 描述写「参考视频…加收」（H3 / happywan / wan3.0 线路七）。
+   */
+  async billsReferenceVideoSeconds(modelId: string) {
+    const record = await this.catalogAdapter.getModel(modelId);
+    return record ? billsReferenceVideoSeconds(record.model) : false;
+  }
+
   async createQuote(value: unknown) {
     const request = generationQuoteRequestSchema.parse(value);
     const record = await this.catalogAdapter.getModel(request.modelId);
@@ -430,6 +442,28 @@ function validateOutputCount(
  * 发布了参考视频费率就按那个价，没发布就按当前档的每秒价（H3 系列描述口径）。
  * 模型没发布这个参数、或本次请求没带合法秒数时为 0，其他模型行为不变。
  */
+/**
+ * 参考视频秒数是否参与计价。目录里三种口径：
+ * 1. 单独发布参考视频每秒费率（可灵、Gemini Omni）——加收；
+ * 2. 描述写「参考视频同档每秒价加收」（H3 / happywan / wan3.0 线路七）——加收；
+ * 3. 描述写「参考视频不收费 / 本身不计费」（S-2.0/2.5）——不加收，秒数只用于
+ *    校验数量与 15 秒上限。
+ * 报价前实测秒数只对 1、2 两类执行：对第 3 类实测会把免费素材算进账单。
+ */
+function billsReferenceVideoSeconds(model: PublicModel) {
+  const pricing = model.pricing;
+  if (pricing.unit !== "second") return false;
+  if (
+    pricing.referenceVideoCreditMicrosPerSecond !== undefined ||
+    pricing.referenceVideoYuanMicrosPerSecond !== undefined
+  )
+    return true;
+  const description = model.description ?? "";
+  if (!description.includes("参考视频")) return false;
+  if (/参考视频(本身)?不(收费|计费)|参考视频免费/.test(description)) return false;
+  return /参考视频[^|]*(加收|按当前档每秒价|按当前分辨率单价)/.test(description);
+}
+
 function referenceVideoBillableSeconds(model: PublicModel, parameters: Record<string, unknown>) {
   if (!declaresReferenceVideoDurations(model)) return 0;
   const durations = sanitizeReferenceVideoDurations(
@@ -561,11 +595,50 @@ function matchingPricingTier(tiers: ModelPricing["tiers"], parameters: Record<st
       unconditional ??= tier;
       continue;
     }
-    if (!conditions.every(([name, value]) => samePricingValue(parameters[name], value))) continue;
+    if (!conditions.every(([name, value]) => matchesPricingCondition(name, value, parameters)))
+      continue;
     if (!matched || conditions.length > matched.conditions)
       matched = { tier, conditions: conditions.length };
   }
   return matched?.tier ?? unconditional;
+}
+
+/**
+ * 分档条件里的区间写法：`<参数名>_min` / `<参数名>_max`。目录用它表达
+ * 「2-15 秒一档、16-30 秒一档」（minimax-h3-30s），而分档匹配过去只做
+ * 参数名精确相等，区间条件永远不命中，20/30 秒全部回落到基准价，每单少收
+ * 0.10 元（2026-12-11 账单核对）。这里把区间名还原成参数名后做数值比较，
+ * 时长参数的 duration / duration_seconds / seconds 三个兼容名都认。
+ */
+function matchesPricingCondition(
+  name: string,
+  expected: unknown,
+  parameters: Record<string, unknown>,
+) {
+  const range = pricingRangeCondition(name, parameters);
+  if (!range) return samePricingValue(parameters[name], expected);
+  const actual = Number(range.value);
+  const boundary = Number(expected);
+  if (!Number.isFinite(actual) || !Number.isFinite(boundary)) return false;
+  return range.kind === "min" ? actual >= boundary : actual <= boundary;
+}
+
+const PRICING_DURATION_ALIASES = ["duration_seconds", "duration", "seconds"] as const;
+
+function pricingRangeCondition(
+  name: string,
+  parameters: Record<string, unknown>,
+): { kind: "min" | "max"; value: unknown } | null {
+  const match = /^(.*)_(min|max)$/.exec(name);
+  if (!match) return null;
+  const base = match[1] ?? "";
+  const kind = match[2] === "min" ? "min" : "max";
+  const candidates: string[] =
+    base === "duration" || base === "duration_seconds" || base === "seconds"
+      ? [base, ...PRICING_DURATION_ALIASES]
+      : [base];
+  const key = candidates.find((candidate) => parameters[candidate] !== undefined);
+  return key ? { kind, value: parameters[key] } : null;
 }
 
 /**

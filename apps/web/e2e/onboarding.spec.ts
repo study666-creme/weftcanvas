@@ -9,12 +9,64 @@ import { addCanvasNode } from "./canvas-ui.fixture";
  * 首屏是工作台式主页：宽屏时第一步的锚点在左侧栏「快速生成」，卡片落在锚点右侧；
  * 窄屏（≤960px）侧栏收进抽屉，锚点改挂首页的快速开始卡。
  *
- * 教程只在"从首屏首访"或"直接落在 /generate/*"这两条路上自动开跑，所以这里必须
- * 让入口门真的渲染出来（mock 一个已登录会话；匿名会话在本机会被登录优先页整个替掉）。
+ * 首屏允许先浏览作品和写提示词，点「新手教程」才高亮目标。
  */
 
 const CARD = ".wc-tour-card";
 const SPOTLIGHT = ".wc-tour-spotlight";
+
+test("a fresh visitor sees the gallery directly, with sign-in and the tour available on demand", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/auth/session*", (route) =>
+    route.fulfill({ json: { ok: true, data: null } }),
+  );
+  await page.goto("/");
+  await expect(page.getByRole("textbox", { name: "生成提示词" })).toBeEditable();
+  await expect(page.getByRole("heading", { name: "发现灵感" })).toBeVisible();
+  await expect(page.locator(".wc-artwork[data-kind=template]")).toHaveCount(0);
+  await expect(page.locator(".wc-auth-screen")).toHaveCount(0);
+  await expect(page.locator(CARD)).toHaveCount(0);
+  await page.goto("/?view=login");
+  await expect(page.getByRole("dialog", { name: "登录纬线" })).toBeVisible();
+  await page.getByRole("button", { name: /游客访问/ }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("textbox", { name: "生成提示词" })).toBeEditable();
+  await page.getByRole("button", { name: "新手教程" }).click();
+  await expect(page.locator(CARD)).toHaveAttribute("data-step", "goto-workbench");
+});
+
+test("typing during account restoration keeps focus and text", async ({ page }) => {
+  let resume!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route("**/api/v1/auth/session*", async (route) => {
+    await waiting;
+    await route.fulfill({
+      json: {
+        ok: true,
+        data: {
+          user: {
+            id: "22222222-2222-4222-8222-222222222222",
+            email: "example@example.test",
+            displayName: "远山",
+            createdAt: "2026-10-01T00:00:00.000Z",
+          },
+          expiresAt: "2099-12-31T00:00:00.000Z",
+        },
+      },
+    });
+  });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const input = page.getByRole("textbox", { name: "生成提示词" });
+  await input.fill("开往海边的慢车");
+  resume();
+  await expect(page.locator(".wc-home-account")).toContainText("远山");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("开往海边的慢车");
+  await expect(page.locator(CARD)).toHaveCount(0);
+});
 
 async function mockSignedInGate(page: Page) {
   await page.route("**/api/v1/auth/session", (route) =>
@@ -99,6 +151,9 @@ test("a first-time visitor is walked from the workbench into the canvas and thro
 }, testInfo) => {
   await mockSignedInGate(page);
   await page.goto("/");
+  await expect(page.getByRole("textbox", { name: "生成提示词" })).toBeVisible();
+  await expect(page.locator(CARD)).toHaveCount(0);
+  await page.getByRole("button", { name: "新手教程" }).click();
 
   const card = page.locator(CARD);
 
@@ -200,6 +255,7 @@ test("the tour card stays legible in the dark theme", async ({ page }, testInfo)
   // 这里要的是确定性的换色结果；顺带也让教程卡片不做入场位移。
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
+  await page.getByRole("button", { name: "新手教程" }).click();
 
   const card = page.locator(CARD);
   await expect(card).toBeVisible();
@@ -239,6 +295,7 @@ test("on a narrow screen the first step points at the quick-start cards, not the
   await mockSignedInGate(page);
   await page.setViewportSize({ width: 768, height: 1_024 });
   await page.goto("/");
+  await page.getByRole("button", { name: "新手教程" }).click();
 
   const card = page.locator(CARD);
   await expect(card).toHaveAttribute("data-step", "goto-workbench");

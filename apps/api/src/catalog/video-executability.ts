@@ -22,14 +22,30 @@ const EXECUTOR_VIDEO_ID_ALIASES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * 多线路视频在执行器目录里发布成 `_sf-<线路令牌>::<model-id>`（例如
+ * `_sf-<线路令牌>::motion-video-1-5`）。纬线侧仍用裸 model-id，
+ * 白名单按 id 精确匹配，不剥前缀会把整条多线路视频误杀——2026-12-06
+ * Gemini Omni / Muse Video / Grok Video 1.5 就是这样从画布消失的。
+ */
+const SCOPED_EXECUTOR_VIDEO_ID = /^_sf-[A-Za-z0-9_-]+::(.+)$/;
+
+/**
  * 把执行器目录里的视频 id 展开成 Canvas 侧的等价 id 集合。
  * 额外的别名 id 只在该执行器 id 确实存在时展开，避免凭空放行。
  */
 export function expandExecutorVideoIds(executorVideoIds: readonly string[]): string[] {
   const ids = new Set(executorVideoIds);
-  for (const [executorId, covered] of Object.entries(EXECUTOR_VIDEO_ID_ALIASES)) {
-    if (!ids.has(executorId)) continue;
-    for (const id of covered) ids.add(id);
+  const addAliases = (executorId: string) => {
+    for (const covered of EXECUTOR_VIDEO_ID_ALIASES[executorId] ?? []) ids.add(covered);
+  };
+  for (const executorId of executorVideoIds) {
+    const baseId = SCOPED_EXECUTOR_VIDEO_ID.exec(executorId)?.[1];
+    if (!baseId) {
+      addAliases(executorId);
+      continue;
+    }
+    ids.add(baseId);
+    addAliases(baseId);
   }
   return [...ids];
 }

@@ -1,16 +1,15 @@
 import {
+  Compass,
   ExternalLink,
   FolderKanban,
   History,
   Home,
   Image as ImageIcon,
   Library,
-  Lightbulb,
   Music2,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  Search,
   Video,
   Wand2,
   Workflow,
@@ -22,14 +21,14 @@ import { HOME_EXTRA_NAV } from "./home-extra-nav";
 import { prefetchCanvas } from "./home-project-actions";
 import type { StorageEstimate } from "./use-home-library";
 
-export type HomeTab = "home" | "projects" | "history" | "assets" | "templates" | "skills";
+export type HomeTab = "home" | "explore" | "projects" | "history" | "assets" | "skills";
 
 export const HOME_TABS: { id: HomeTab; label: string; icon: LucideIcon }[] = [
   { id: "home", label: "首页", icon: Home },
+  { id: "explore", label: "灵感广场", icon: Compass },
   { id: "projects", label: "我的项目", icon: FolderKanban },
   { id: "history", label: "创作历史", icon: History },
   { id: "assets", label: "资产库", icon: Library },
-  { id: "templates", label: "灵感模板", icon: Lightbulb },
   { id: "skills", label: "技能", icon: Wand2 },
 ];
 
@@ -46,11 +45,10 @@ export function HomeSidebar({
   onToggleCollapsed,
   counts,
   storage,
-  shortcutLabel,
+  hidden,
   tourAnchors,
   onCreateProject,
   onOpenCanvas,
-  onOpenPalette,
 }: {
   tab: HomeTab;
   onTab: (tab: HomeTab) => void;
@@ -58,21 +56,16 @@ export function HomeSidebar({
   onToggleCollapsed: () => void;
   counts: Partial<Record<HomeTab, number>>;
   storage: StorageEstimate;
-  shortcutLabel: string;
+  hidden: boolean;
   /** 是否在生成入口上挂新手教程锚点（窄屏抽屉模式下改挂到首页快速开始）。 */
   tourAnchors: boolean;
   onCreateProject: () => void;
   onOpenCanvas: () => void;
-  onOpenPalette: () => void;
 }) {
   const usage = storage ? Math.min(1, storage.usage / storage.quota) : 0;
 
   return (
-    <aside
-      className="wc-home-sidebar"
-      aria-label="主页侧栏"
-      data-collapsed={collapsed || undefined}
-    >
+    <aside className="wc-home-sidebar" aria-label="主页侧栏" inert={hidden}>
       <div className="wc-home-sidebar-head">
         <a className="wc-home-brand" href="/" aria-label="纬线主页">
           <span className="wc-home-brand-mark">
@@ -80,41 +73,36 @@ export function HomeSidebar({
           </span>
           <span className="wc-home-brand-copy">
             <strong>纬线</strong>
-            <small>Weftcanvas</small>
           </span>
         </a>
-        <button
-          type="button"
-          className="wc-home-icon-button wc-home-collapse"
-          aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
-          title={collapsed ? "展开侧栏" : "收起侧栏"}
-          onClick={onToggleCollapsed}
-        >
-          {collapsed ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
-        </button>
+        <span className="wc-home-head-actions">
+          <button
+            type="button"
+            className="wc-home-icon-button wc-home-collapse"
+            aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
+            title={collapsed ? "展开侧栏" : "收起侧栏"}
+            onClick={onToggleCollapsed}
+          >
+            {collapsed ? (
+              <PanelLeftOpen aria-hidden="true" />
+            ) : (
+              <PanelLeftClose aria-hidden="true" />
+            )}
+          </button>
+        </span>
       </div>
 
       <div className="wc-home-sidebar-actions">
         <button
           type="button"
           className="wc-home-new"
+          aria-label="新建画布"
           onClick={onCreateProject}
           onPointerEnter={prefetchCanvas}
           title="新建画布"
         >
           <Plus aria-hidden="true" />
           <span>新建画布</span>
-        </button>
-        <button
-          type="button"
-          className="wc-home-search-trigger"
-          onClick={onOpenPalette}
-          aria-label="搜索项目、作品与操作"
-          title={`搜索（${shortcutLabel}）`}
-        >
-          <Search aria-hidden="true" />
-          <span>搜索</span>
-          <kbd>{shortcutLabel}</kbd>
         </button>
       </div>
 
@@ -126,7 +114,9 @@ export function HomeSidebar({
               type="button"
               className={tab === id ? "is-active" : undefined}
               aria-current={tab === id ? "page" : undefined}
+              aria-label={label}
               title={collapsed ? label : undefined}
+              data-section={id}
               onClick={() => onTab(id)}
             >
               <Icon aria-hidden="true" />
@@ -147,6 +137,10 @@ export function HomeSidebar({
               <a
                 key={href}
                 href={href}
+                onPointerEnter={() => {
+                  void import("../direct-generation-page").catch(() => undefined);
+                }}
+                aria-label={label}
                 data-wc-tour={tourAnchors ? "goto-workbench" : undefined}
                 title={collapsed ? label : undefined}
               >
@@ -155,6 +149,7 @@ export function HomeSidebar({
               </a>
             ))}
             <a
+              aria-label="创作画布"
               href="/canvas"
               title={collapsed ? "创作画布" : undefined}
               onPointerEnter={prefetchCanvas}
@@ -168,7 +163,14 @@ export function HomeSidebar({
               <span>创作画布</span>
             </a>
             {HOME_EXTRA_NAV.map(({ href, label, title }) => (
-              <a key={href} href={href} target="_blank" rel="noreferrer" title={title}>
+              <a
+                key={href}
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                title={title}
+                aria-label={label}
+              >
                 <ExternalLink aria-hidden="true" />
                 <span>{label}</span>
               </a>

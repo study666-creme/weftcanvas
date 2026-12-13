@@ -4,6 +4,7 @@ import {
   acquireMediaObjectUrl,
   clearMediaObjectUrlCache,
   invalidateMediaObjectUrl,
+  mediaObjectUrlKey,
   releaseMediaObjectUrl,
 } from "./media-object-url-cache";
 
@@ -51,4 +52,24 @@ describe("media object URL cache", () => {
     expect(reload).toHaveBeenCalledTimes(1);
     releaseMediaObjectUrl("media-2");
   });
+});
+
+it("keeps originals independent of all preview levels and evicts them together", async () => {
+  const create = vi
+    .spyOn(URL, "createObjectURL")
+    .mockImplementation((blob) => "blob:" + (blob as Blob).size);
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  const urls = await Promise.all(
+    ([1, undefined, 2, 3] as const).map((level) =>
+      acquireMediaObjectUrl(
+        mediaObjectUrlKey("still", level),
+        async () => new Blob(["x".repeat(level ?? 16)]),
+      ),
+    ),
+  );
+  expect(urls).toEqual(["blob:1", "blob:16", "blob:2", "blob:3"]);
+  expect(create).toHaveBeenCalledTimes(4);
+  invalidateMediaObjectUrl("still");
+  expect(revoke).toHaveBeenCalledTimes(4);
+  for (const url of urls) expect(revoke).toHaveBeenCalledWith(url);
 });

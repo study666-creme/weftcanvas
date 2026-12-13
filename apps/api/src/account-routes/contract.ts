@@ -11,6 +11,8 @@ import type { IdentityProvider } from "../identity/provider.js";
  * 开源构建里不存在——不是"存在但 503"，而是功能整体不挂载）。
  */
 export type AccountRouteKit = {
+  operatorSecret?: string;
+  allowedOrigins?: readonly string[];
   identity: IdentityProvider | undefined;
   identityCookie: { name: string; secure: boolean };
 };

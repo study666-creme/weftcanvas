@@ -8,7 +8,6 @@ import {
   Clapperboard,
   Disc3,
   ExternalLink,
-  FileText,
   ImagePlus,
   LoaderCircle,
   Music2,
@@ -35,17 +34,13 @@ import {
 import { useMediaLodThumbUrlForProject, useMediaUrlForProject } from "../hooks/use-media-url";
 import { useBoundedImage } from "../hooks/use-bounded-image";
 import { useGenerationStall } from "../hooks/use-generation-stall";
-import { useNodePresence } from "./canvas-node-presence";
+import { useNodePresenceRef } from "./canvas-node-presence";
 import { resolveMusicLink } from "../lib/api-client";
 import { uploadCanvasFile } from "../lib/canvas-media-upload";
+import { queueThumbBlob, thumbKey } from "../lib/local-media-thumb";
 import { inferMaterialKind } from "../lib/media-kind";
-import {
-  localMediaMaxBytes,
-  queueServerMediaBlobCache,
-  readMedia,
-  removeMedia,
-  storeMedia,
-} from "../lib/media-store";
+import { prefersInstantMotion } from "../lib/motion-preference";
+import { localMediaMaxBytes, readMedia, removeMedia, storeMedia } from "../lib/media-store";
 import {
   clipDurationMs,
   compositionDurationMs,
@@ -83,19 +78,24 @@ import {
 import { ImageAnnotatePanel } from "./image-annotate-panel";
 import { NodeGenerationPanel } from "./node-generation-panel";
 import { NodeLoadingState } from "./node-loading-state";
+import {
+  CanvasNodeSurface,
+  CanvasTextPreview,
+  CanvasMediaFrame,
+  CanvasAudioPreview,
+} from "./canvas-node-surface";
 import { MiniAudioPlayer } from "./mini-audio-player";
 import { NodeOverlay, type NodeOverlayMode } from "./node-overlay";
 import { NodeVideoPlayer, type NodeVideoPlayerHandle } from "./node-video-player";
 // 节点预览样式必须随节点本体加载：剪辑器是懒加载分包，不能把节点外观挂在它上面。
 import "./edit-node-preview.css";
 // 剪辑工作台按需加载：避免把编辑器与其依赖（media-store、确认框等）塞进首屏主包。
+const VideoPublication = lazy(() => import("./video-publication"));
 const ClipEditorHost = lazy(() =>
   import("./clip-editor").then((mod) => ({ default: mod.ClipEditorHost })),
 );
 
 type MediaNodeKind = "image" | "video" | "audio";
-
-const audioWaveHeights = Array.from({ length: 18 }, (_, index) => 24 + ((index * 17) % 58));
 
 /**
  * 文件选择器的接受范围：`kind/*` 之外再列一遍常见扩展名。Windows 上未注册
@@ -206,8 +206,8 @@ function shouldPlayNodeEntrance(id: string, createdAt: number | null | undefined
   // 老节点（项目加载即挂载的一批）不播入场：那是「打开项目」，不是「生成新节点」。
   // 以创建时间与挂载时刻的间隔判断：刚创建的节点通常在几百毫秒内挂载。
   if (createdAt === null || createdAt === undefined) return false;
-  nodesWithEntrancePlayed.add(id);
-  return Date.now() - createdAt < 4_000;
+  const age = Date.now() - createdAt;
+  return age >= 0 && age < 4_000 && !prefersInstantMotion();
 }
 
 function ConfigurationBody({ id, data }: { id: string; data: WeftcanvasNodeType["data"] }) {
@@ -532,7 +532,7 @@ function NodePort({ nodeId, side }: { nodeId: string; side: "left" | "right" }) 
     const dy = event.clientY - (rect.top + rect.height / 2);
     const distance = Math.hypot(dx, dy);
     const range = portStyle === "classic" ? 96 : 68;
-    const maxPull = portStyle === "classic" ? 22 : 11;
+    const maxPull = portStyle === "classic" ? 22 : portStyle === "orbit" ? 15 : 11;
     if (!distance || distance > range) {
       resetMagnet();
       return;
@@ -546,7 +546,7 @@ function NodePort({ nodeId, side }: { nodeId: string; side: "left" | "right" }) 
   return (
     <div
       ref={zoneRef}
-      className={`wc-node-port-zone wc-node-port-zone--${side} wc-node-port-zone--${portStyle} nodrag nopan nowheel ${pressed ? "is-pressed" : ""} ${pulling ? "is-pulling" : ""}`}
+      className={`wc-node-port-zone wc-node-port-zone--${side} wc-node-port-zone--${portStyle} ${portStyle === "orbit" ? "wc-node-port-zone--classic" : ""} nodrag nopan nowheel ${pressed ? "is-pressed" : ""} ${pulling ? "is-pulling" : ""}`}
       data-node-port-style={portStyle}
       onPointerEnter={cacheMagnetOrigin}
       onPointerMove={moveMagnet}
@@ -603,29 +603,9 @@ function NodePort({ nodeId, side }: { nodeId: string; side: "left" | "right" }) 
   );
 }
 
-function OverviewNodePorts() {
-  return (
-    <>
-      <Handle
-        id="left-target"
-        type="target"
-        position={Position.Left}
-        className="wc-node-port-overview nodrag nopan"
-        isConnectable={false}
-      />
-      <Handle
-        id="right-source"
-        type="source"
-        position={Position.Right}
-        className="wc-node-port-overview nodrag nopan"
-        isConnectable={false}
-      />
-    </>
-  );
-}
-
 function MediaBody({
   id,
+  prompt,
   kind,
   media,
   music,
@@ -640,6 +620,7 @@ function MediaBody({
 }: {
   id: string;
   kind: MediaNodeKind;
+  prompt: string;
   media: WeftcanvasNodeType["data"]["media"];
   /** 音频节点的音乐链接数据：无本地/服务器媒体时接管节点内容（流播放或外链卡片）。 */
   music: WeftcanvasNodeType["data"]["music"];
@@ -662,20 +643,24 @@ function MediaBody({
 
   mediaRef.current = media;
 
-  // 图片解码/校验/落盘全部围绕展示地址：缩略变体本身就是节点所见内容，
-  // 本地缓存命中时（objectURL）displayUrl 与 url 一致，行为不变。
-  const imageSourceUrl = kind === "image" ? (displayUrl ?? url) : null;
-  const { asset: decodedImage, error: imageError } = useBoundedImage(imageSourceUrl, {
+  // Never race a full-resolution decode against a pending thumbnail.
+  const imageSourceUrl = kind === "image" ? displayUrl : null;
+  const {
+    asset: decodedImage,
+    loadedSrc,
+    error: imageError,
+  } = useBoundedImage(imageSourceUrl, {
+    continuityKey: media?.id,
     priority: priority ? "high" : "normal",
     credentials: "include",
   });
   const imageState =
     kind !== "image" || !imageSourceUrl
       ? "idle"
-      : imageError
-        ? "error"
-        : decodedImage
-          ? "ready"
+      : decodedImage
+        ? "ready"
+        : imageError
+          ? "error"
           : "loading";
 
   const reportMediaDimensions = useCallback(
@@ -714,15 +699,16 @@ function MediaBody({
     if (decodedImage.width && decodedImage.height && !(current?.width && current?.height)) {
       reportMediaDimensions(decodedImage.width, decodedImage.height);
     }
-    if (current?.source === "server" && decodedImage.blob) {
-      // 有界加载器已经解码/校验过 blob，这里复用其宽高低优先级落盘，
-      // 不再二次解码，且手势期间推迟写盘避免阻塞平移/拖拽帧。
-      void queueServerMediaBlobCache(current, decodedImage.blob, {
-        width: decodedImage.width,
-        height: decodedImage.height,
-      });
+    if (
+      current?.source === "server" &&
+      decodedImage.blob &&
+      loadedSrc?.includes("variant=thumb") &&
+      !decodedImage.fromMemory
+    ) {
+      // A preview must never overwrite the download / annotation source.
+      void queueThumbBlob(thumbKey(current.id, 1), decodedImage.blob);
     }
-  }, [decodedImage, kind, reportMediaDimensions]);
+  }, [decodedImage, loadedSrc, kind, reportMediaDimensions]);
 
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -771,13 +757,15 @@ function MediaBody({
         accept={mediaFileAccept[kind]}
         onChange={(event) => void upload(event)}
       />
-      {url ? (
-        <div
-          className={`wc-node-media-frame wc-node-media-frame--${kind} ${media?.width && media.height ? "is-measured" : "is-unmeasured"} ${kind === "image" && imageState !== "ready" ? "is-loading" : "is-ready"}`}
+      {url || imageSourceUrl ? (
+        <CanvasMediaFrame
+          kind={kind}
+          measured={!!(media?.width && media.height)}
+          loading={kind === "image" && imageState !== "ready"}
         >
-          {kind === "image" ? (
+          {kind === "image" && decodedImage ? (
             <img
-              src={decodedImage?.url}
+              src={decodedImage.url}
               alt={media?.name || "节点图片"}
               data-media-id={media?.id ?? undefined}
               draggable={false}
@@ -785,9 +773,11 @@ function MediaBody({
               decoding="async"
             />
           ) : null}
-          {kind === "video" ? (
+          {kind === "video" && url ? (
             <NodeVideoPlayer
               ref={videoPlayer}
+              mediaId={media?.id}
+              durationMs={media?.durationMs}
               url={url}
               name={media?.name || "节点视频"}
               onDimensions={reportMediaDimensions}
@@ -798,15 +788,8 @@ function MediaBody({
               lazy={!priority}
             />
           ) : null}
-          {kind === "audio" ? (
-            <div className="wc-node-audio-content">
-              <div className="wc-audio-wave" aria-hidden="true">
-                {audioWaveHeights.map((height, index) => (
-                  <span key={index} style={{ height: `${height}%` }} />
-                ))}
-              </div>
-              <MiniAudioPlayer src={url} label={media?.name || "节点音频"} />
-            </div>
+          {kind === "audio" && url ? (
+            <CanvasAudioPreview src={url} label={media?.name || "节点音频"} />
           ) : null}
           {kind === "image" && imageState !== "ready" ? (
             <div
@@ -830,7 +813,7 @@ function MediaBody({
           >
             <Upload aria-hidden="true" />
           </button>
-        </div>
+        </CanvasMediaFrame>
       ) : kind === "audio" && !loading && !missing ? (
         // 音频节点没有本地/服务器媒体时交给音乐链接接管：
         // 未解析是贴链接入口，解析后是代理音频流或平台外链卡片。
@@ -850,6 +833,9 @@ function MediaBody({
             <span className="wc-media-empty-spinner" aria-hidden="true" />
           ) : (
             <Icon aria-hidden="true" />
+          )}
+          {!missing && !loading && prompt.trim() && (
+            <p className="wc-media-prompt-preview">{prompt.slice(0, 220)}</p>
           )}
           <span>
             {missing ? "媒体文件不可用" : loading ? "结果已生成，正在载入" : `空${kindLabel}节点`}
@@ -1031,16 +1017,10 @@ export const WeftcanvasNode = memo(function WeftcanvasNode({
   // 否则会被输入框整个盖住。别的节点选中时输入框不在本节点上，这里自然是 false。
   const toolbarBelow = useUiShellStore((state) => state.promptAboveNodeId === id);
   const setActiveToolbarNodeId = useCanvasStore.getState().setActiveToolbarNodeId;
-  const {
-    overviewZoom,
-    marqueeActive,
-    multipleSelectionActive,
-    projectId,
-    cloudLinked,
-    canvasZoom,
-  } = useContext(CanvasNodeRuntimeContext);
+  const { overviewZoom, marqueeActive, multipleSelectionActive, projectId, cloudLinked, mediaLod } =
+    useContext(CanvasNodeRuntimeContext);
   // 余量裁剪：掉出余量视口的节点保持挂载但 display:none（见 canvas-node-presence）。
-  const present = useNodePresence(id);
+  const { presenceRef, mediaReady } = useNodePresenceRef(id, Boolean(data.media));
   const isSoleSelectedNode = selected && !multipleSelectionActive;
   const showToast = useToastStore((state) => state.show);
   const openDirectorFromNode = useDirectorStageLaunchStore((state) => state.openFromNode);
@@ -1054,6 +1034,7 @@ export const WeftcanvasNode = memo(function WeftcanvasNode({
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const renameDoneRef = useRef(false);
+  const [publishing, setPublishing] = useState(false);
   const [overlayMode, setOverlayMode] = useState<NodeOverlayMode | null>(null);
   const [generationOpen, setGenerationOpen] = useState(false);
   const [clipEditorOpen, setClipEditorOpen] = useState(false);
@@ -1082,23 +1063,40 @@ export const WeftcanvasNode = memo(function WeftcanvasNode({
   const faceGridSettingsRef = useRef(faceGridSettings);
   const faceGridSourceObjectUrl = useRef<string | null>(null);
   const faceGridPreviewObjectUrl = useRef<string | null>(null);
+  // Delay off-screen I/O on large boards. Once seen, the element, decoder
+  // and media controls survive panning out and back across the guard band.
+  const previewMedia =
+    mediaReady ||
+    selected ||
+    hovered ||
+    overlayMode ||
+    publishing ||
+    faceGridOpen ||
+    annotateOpen ||
+    data.status === "running"
+      ? data.media
+      : null;
   const {
     url: mediaUrl,
     missing: mediaMissing,
     loading: mediaLoading,
-  } = useMediaUrlForProject(data.media, projectId, cloudLinked);
+  } = useMediaUrlForProject(previewMedia, projectId, cloudLinked);
   // 节点框只放得下 340~4096px，展示层取缩略变体即可（本地缓存命中时仍是原字节）。
   // 多级缩略：随画布 zoom 在 512/256/128px 三档间切换，缩得越远展示位图越小
   // （见 local-media-thumb 的档位表）。全屏预览/下载/落盘走 mediaUrl 原图，
   // 画质不受影响。
-  const { url: mediaThumbUrl } = useMediaLodThumbUrlForProject(
-    data.media,
+  const { url: mediaThumbUrl, missing: thumbMissing } = useMediaLodThumbUrlForProject(
+    data.kind === "image" ? previewMedia : null,
     projectId,
     cloudLinked,
-    canvasZoom,
+    mediaLod,
   );
-  const imageDisplayUrl = data.kind === "image" ? (mediaThumbUrl ?? mediaUrl) : null;
-  const Icon = getNodeDefinition(data.kind)?.icon ?? FileText;
+  const imageDisplayUrl =
+    data.kind !== "image"
+      ? null
+      : thumbMissing || (selected && mediaLod === 1 && mediaUrl?.startsWith("blob:"))
+        ? mediaUrl
+        : mediaThumbUrl;
   const isMedia = data.kind === "image" || data.kind === "video" || data.kind === "audio";
   const PluginBody = getNodeDefinition(data.kind)?.renderBody;
   // 插件节点体的 ops 通道：与 Agent 命令同一套校验与执行路径（宿主代发）。
@@ -1111,7 +1109,6 @@ export const WeftcanvasNode = memo(function WeftcanvasNode({
   );
   // Video accent is a visual type token. Normalize legacy coral values at the
   // render boundary so saved nodes cannot make a normal video look failed.
-  const visualAccent = data.kind === "video" ? "blue" : data.accent;
   const submissionUnknown = data.generation.jobStatus === "submission_unknown";
   const generationInFlight =
     !submissionUnknown &&
@@ -1144,6 +1141,7 @@ export const WeftcanvasNode = memo(function WeftcanvasNode({
     !generationInFlight &&
     !uploadingMedia &&
     !overlayMode &&
+    !publishing &&
     !faceGridOpen &&
     !annotateOpen &&
     !generationOpen &&
@@ -1612,7 +1610,14 @@ export const WeftcanvasNode = memo(function WeftcanvasNode({
   }, [openExpandedContent]);
 
   // 入场动画只对真正新建的节点播（详见 shouldPlayNodeEntrance）。
-  const playEntrance = shouldPlayNodeEntrance(id, data.createdAt);
+  // Decide once per mount. Pointer/selection rerenders must not cut the
+  // animation short, and Strict Mode's discarded render must not consume it.
+  const [playEntrance, setPlayEntrance] = useState(() =>
+    shouldPlayNodeEntrance(id, data.createdAt),
+  );
+  useEffect(() => {
+    if (playEntrance) nodesWithEntrancePlayed.add(id);
+  }, [id, playEntrance]);
 
   // 左上角名称：单击进入编辑，Enter/失焦提交，Escape 取消；空名回退为节点类型。
   const startRename = () => {
@@ -1630,250 +1635,264 @@ export const WeftcanvasNode = memo(function WeftcanvasNode({
   };
 
   return (
-    <div
-      className={`wc-node-wrap wc-node-wrap--${data.kind} wc-accent--${visualAccent}${playEntrance ? " wc-node-entering" : ""}`}
-      data-node-kind={data.kind}
-      data-node-status={displayStatus}
-      data-wc-node-id={id}
-      data-wc-node-absent={present ? undefined : "true"}
-      data-node-uploading={uploadingMedia ? "true" : undefined}
-      aria-busy={generationInFlight || uploadingMedia}
-      onPointerEnter={keepToolbarOpen}
-      onPointerLeave={scheduleToolbarClose}
-      onPointerDownCapture={rememberExpandedPointer}
-    >
-      {compactOverview ? null : (
-        <span
-          className={`wc-node-type-label nodrag${renaming ? " is-renaming" : ""}`}
-          title={data.title?.trim() || nodeLabel(data.kind)}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (!renaming) startRename();
-          }}
-        >
-          <Icon aria-hidden="true" />
-          {renaming ? (
-            <input
-              className="wc-node-name-input nodrag nowheel"
-              autoFocus
-              value={nameDraft}
-              maxLength={32}
-              aria-label="节点名称"
-              placeholder={nodeLabel(data.kind)}
-              onChange={(event) => setNameDraft(event.target.value)}
-              onBlur={() => finishRename(true)}
-              onPointerDown={(event) => event.stopPropagation()}
-              onDoubleClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => {
-                event.stopPropagation();
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  finishRename(true);
-                }
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  finishRename(false);
-                }
+    <CanvasNodeSurface
+      kind={data.kind}
+      accent={data.accent}
+      nodeId={id}
+      title={data.title}
+      compact={compactOverview}
+      entering={playEntrance}
+      shell={{
+        "data-node-status": displayStatus,
+        ref: presenceRef,
+        "data-node-uploading": uploadingMedia ? "true" : undefined,
+        "aria-busy": generationInFlight || uploadingMedia,
+        onPointerEnter: keepToolbarOpen,
+        onPointerLeave: scheduleToolbarClose,
+        onPointerDownCapture: rememberExpandedPointer,
+      }}
+      onLabelClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!renaming) startRename();
+      }}
+      onAnimationEnd={
+        playEntrance
+          ? (event) => {
+              if (event.animationName === "wc-node-enter") setPlayEntrance(false);
+            }
+          : undefined
+      }
+      labelEditor={
+        renaming ? (
+          <input
+            className="wc-node-name-input nodrag nowheel"
+            autoFocus
+            value={nameDraft}
+            maxLength={32}
+            aria-label="节点名称"
+            placeholder={nodeLabel(data.kind)}
+            onChange={(event) => setNameDraft(event.target.value)}
+            onBlur={() => finishRename(true)}
+            onPointerDown={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Enter") {
+                event.preventDefault();
+                finishRename(true);
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                finishRename(false);
+              }
+            }}
+          />
+        ) : null
+      }
+      toolbar={
+        toolbarVisible ? (
+          <NodeActionToolbar
+            visible
+            placement={toolbarBelow ? "below" : "above"}
+            kind={data.kind}
+            hasMedia={Boolean(mediaUrl)}
+            showGenerationAction={
+              data.kind !== "edit" &&
+              (data.kind === "audio" || data.kind === "text" || !isSoleSelectedNode)
+            }
+            onInfo={() => setOverlayMode("info")}
+            onGenerate={openGenerationEditor}
+            onEdit={
+              data.kind === "edit" ? () => setClipEditorOpen(true) : () => setOverlayMode("edit")
+            }
+            onPreview={() => setOverlayMode("preview")}
+            onDownload={downloadMedia}
+            onFaceGrid={openFaceGrid}
+            onAnnotate={() => void openAnnotate()}
+            onCaptureVideoFrame={() => void captureVideoFrame()}
+            onPublishVideo={() => setPublishing(true)}
+            onOpenDirector={() => openDirectorFromNode(id, data.body)}
+            onUpload={() => mediaInput.current?.click()}
+            onDelete={() => {
+              setActiveToolbarNodeId(null);
+              deleteNode(id);
+            }}
+            onPointerEnter={keepToolbarOpen}
+            onPointerLeave={scheduleToolbarClose}
+          />
+        ) : null
+      }
+      ports={
+        compactOverview ? undefined : (
+          <>
+            <NodePort nodeId={id} side="left" />
+            <NodePort nodeId={id} side="right" />
+          </>
+        )
+      }
+      overlay={
+        <>
+          {publishing && data.kind === "video" && mediaUrl && data.media && (
+            <Suspense fallback={null}>
+              <VideoPublication
+                key={data.media.id}
+                nodeId={id}
+                nodeTitle={data.title}
+                media={data.media}
+                url={mediaUrl}
+                projectId={cloudLinked ? projectId : undefined}
+                onClose={() => setPublishing(false)}
+              />
+            </Suspense>
+          )}
+          {overlayMode ? (
+            <NodeOverlay
+              mode={overlayMode}
+              data={data}
+              width={width}
+              height={height}
+              mediaUrl={mediaUrl}
+              onClose={closeOverlay}
+              onBodyChange={(body) => updateNodeData(id, { body }, false)}
+              onEditFocus={beginTransaction}
+              onEditBlur={commitTransaction}
+            />
+          ) : null}
+          {faceGridOpen ? (
+            <FaceGridPanel
+              open
+              sourceUrl={faceGridSourceUrl}
+              sourceName={data.media?.name}
+              value={faceGridSettings}
+              status={faceGridStatus}
+              error={faceGridError}
+              faceCount={faceGridFaceCount}
+              previewUrl={faceGridPreviewUrl}
+              manualSelection={faceGridManualSelection}
+              applying={applyingFaceGrid}
+              onChange={updateFaceGridSettings}
+              onDetect={detectFaceGridAutomatically}
+              onManualSelectionChange={updateFaceGridManualSelection}
+              onApply={applyFaceGrid}
+              onClose={resetFaceGrid}
+            />
+          ) : null}
+          {annotateOpen ? (
+            <ImageAnnotatePanel
+              open
+              image={annotateImage}
+              sourceName={data.media?.name}
+              applying={applyingAnnotate}
+              onApply={applyAnnotate}
+              onClose={() => {
+                setAnnotateOpen(false);
+                setAnnotateImage(null);
               }}
             />
-          ) : (
-            <span className="wc-node-type-label-text">
-              {data.title?.trim() || nodeLabel(data.kind)}
-            </span>
-          )}
-        </span>
-      )}
-      {toolbarVisible ? (
-        <NodeActionToolbar
-          visible
-          placement={toolbarBelow ? "below" : "above"}
-          kind={data.kind}
-          hasMedia={Boolean(mediaUrl)}
-          showGenerationAction={
-            data.kind !== "edit" &&
-            (data.kind === "audio" || data.kind === "text" || !isSoleSelectedNode)
-          }
-          onInfo={() => setOverlayMode("info")}
-          onGenerate={openGenerationEditor}
-          onEdit={
-            data.kind === "edit" ? () => setClipEditorOpen(true) : () => setOverlayMode("edit")
-          }
-          onPreview={() => setOverlayMode("preview")}
-          onDownload={downloadMedia}
-          onFaceGrid={openFaceGrid}
-          onAnnotate={() => void openAnnotate()}
-          onCaptureVideoFrame={() => void captureVideoFrame()}
-          onOpenDirector={() => openDirectorFromNode(id, data.body)}
-          onUpload={() => mediaInput.current?.click()}
-          onDelete={() => {
-            setActiveToolbarNodeId(null);
-            deleteNode(id);
-          }}
-          onPointerEnter={keepToolbarOpen}
-          onPointerLeave={scheduleToolbarClose}
-        />
-      ) : null}
-      <div className="wc-node-drag-strip" aria-hidden="true" />
-      <section className="wc-node-surface">
-        {isMedia ? (
-          <MediaBody
-            id={id}
-            kind={data.kind as MediaNodeKind}
-            media={data.media}
-            music={data.music}
-            input={mediaInput}
-            url={mediaUrl}
-            // 图片展示用缩略变体；视频/音频仍走原 URL（音频无画面，视频有独立播放器）。
-            displayUrl={imageDisplayUrl}
-            missing={mediaMissing}
-            loading={mediaLoading}
-            priority={selected || hovered || data.status === "running"}
-            videoPlayer={videoPlayer}
-            onGenerateAudio={data.kind === "audio" ? () => setGenerationOpen(true) : undefined}
-          />
-        ) : PluginBody ? (
-          <PluginBodyBoundary pluginKind={data.kind}>
-            <PluginBody
-              kind={data.kind}
+          ) : null}
+          {generationOpen ? (
+            <NodeGenerationPanel
               nodeId={id}
-              projectId={projectId}
               data={data}
-              ops={pluginBodyOps}
-              updateBody={(nextBody) =>
-                useCanvasStore.getState().updateNodeData(id, { body: nextBody }, true)
-              }
+              onClose={() => {
+                commitTransaction();
+                setGenerationOpen(false);
+              }}
             />
-          </PluginBodyBoundary>
-        ) : data.kind === "config" ? (
-          compactOverview ? (
-            <div className="wc-config-node-preview wc-config-node-preview--overview">
-              <strong>{configurationModalityLabels[data.config?.modality ?? "image"]}配置</strong>
-            </div>
-          ) : (
-            <ConfigurationBody id={id} data={data} />
-          )
-        ) : data.kind === "text" ? (
-          <div
-            className="wc-node-text-preview nowheel"
-            tabIndex={0}
-            aria-label={`${nodeLabel(data.kind)}内容`}
-          >
-            {data.body || <span>输入创作内容</span>}
-          </div>
-        ) : data.kind === "edit" ? (
-          <EditNodePreview edit={data.edit} compact={compactOverview} />
-        ) : null}
-        {uploadingMedia ? (
-          <NodeLoadingState
-            variant={data.kind === "image" || data.kind === "video" ? data.kind : "default"}
-            activity="loading"
-            label={
-              data.kind === "video"
-                ? "正在上传视频"
-                : data.kind === "image"
-                  ? "正在上传图片"
-                  : "正在上传素材"
+          ) : null}
+          {clipEditorOpen ? (
+            <Suspense fallback={null}>
+              <ClipEditorHost
+                nodeId={id}
+                data={data}
+                projectId={projectId}
+                cloudLinked={cloudLinked}
+                onClose={() => setClipEditorOpen(false)}
+              />
+            </Suspense>
+          ) : null}
+        </>
+      }
+    >
+      {isMedia ? (
+        <MediaBody
+          id={id}
+          prompt={data.body}
+          kind={data.kind as MediaNodeKind}
+          media={data.media}
+          music={data.music}
+          input={mediaInput}
+          url={mediaUrl}
+          // 图片展示用缩略变体；视频/音频仍走原 URL（音频无画面，视频有独立播放器）。
+          displayUrl={imageDisplayUrl}
+          missing={mediaMissing}
+          loading={mediaLoading}
+          priority={selected || hovered || data.status === "running"}
+          videoPlayer={videoPlayer}
+          onGenerateAudio={data.kind === "audio" ? () => setGenerationOpen(true) : undefined}
+        />
+      ) : PluginBody ? (
+        <PluginBodyBoundary pluginKind={data.kind}>
+          <PluginBody
+            kind={data.kind}
+            nodeId={id}
+            projectId={projectId}
+            data={data}
+            ops={pluginBodyOps}
+            updateBody={(nextBody) =>
+              useCanvasStore.getState().updateNodeData(id, { body: nextBody }, true)
             }
           />
-        ) : null}
-        {generationInFlight && !uploadingMedia ? (
-          <NodeLoadingState
-            variant={data.kind === "image" || data.kind === "video" ? data.kind : "default"}
-            activity="generation"
-            status={data.generation.jobStatus}
-            progress={generationProgress}
-            stalled={generationStalled}
-            observationExhausted={observationExhausted}
-            generationEffectStyle={generationEffectStyle}
-          />
-        ) : null}
-        {displayStatus === "error" && generationError ? (
-          <button
-            type="button"
-            className="wc-node-generation-failure nodrag nowheel"
-            title={generationError}
-            onClick={() => setGenerationOpen(true)}
-          >
-            <AlertCircle aria-hidden="true" />
-            <span>{generationError}</span>
-          </button>
-        ) : null}
-      </section>
-      {compactOverview ? (
-        <OverviewNodePorts />
-      ) : (
-        <>
-          <NodePort nodeId={id} side="left" />
-          <NodePort nodeId={id} side="right" />
-        </>
-      )}
-      {overlayMode ? (
-        <NodeOverlay
-          mode={overlayMode}
-          data={data}
-          width={width}
-          height={height}
-          mediaUrl={mediaUrl}
-          onClose={closeOverlay}
-          onBodyChange={(body) => updateNodeData(id, { body }, false)}
-          onEditFocus={beginTransaction}
-          onEditBlur={commitTransaction}
+        </PluginBodyBoundary>
+      ) : data.kind === "config" ? (
+        compactOverview ? (
+          <div className="wc-config-node-preview wc-config-node-preview--overview">
+            <strong>{configurationModalityLabels[data.config?.modality ?? "image"]}配置</strong>
+          </div>
+        ) : (
+          <ConfigurationBody id={id} data={data} />
+        )
+      ) : data.kind === "text" ? (
+        <CanvasTextPreview text={data.body} />
+      ) : data.kind === "edit" ? (
+        <EditNodePreview edit={data.edit} compact={compactOverview} />
+      ) : null}
+      {uploadingMedia ? (
+        <NodeLoadingState
+          variant={data.kind === "image" || data.kind === "video" ? data.kind : "default"}
+          activity="loading"
+          label={
+            data.kind === "video"
+              ? "正在上传视频"
+              : data.kind === "image"
+                ? "正在上传图片"
+                : "正在上传素材"
+          }
         />
       ) : null}
-      {faceGridOpen ? (
-        <FaceGridPanel
-          open
-          sourceUrl={faceGridSourceUrl}
-          sourceName={data.media?.name}
-          value={faceGridSettings}
-          status={faceGridStatus}
-          error={faceGridError}
-          faceCount={faceGridFaceCount}
-          previewUrl={faceGridPreviewUrl}
-          manualSelection={faceGridManualSelection}
-          applying={applyingFaceGrid}
-          onChange={updateFaceGridSettings}
-          onDetect={detectFaceGridAutomatically}
-          onManualSelectionChange={updateFaceGridManualSelection}
-          onApply={applyFaceGrid}
-          onClose={resetFaceGrid}
+      {generationInFlight && !uploadingMedia ? (
+        <NodeLoadingState
+          variant={data.kind === "image" || data.kind === "video" ? data.kind : "default"}
+          activity="generation"
+          status={data.generation.jobStatus}
+          progress={generationProgress}
+          stalled={generationStalled}
+          observationExhausted={observationExhausted}
+          generationEffectStyle={generationEffectStyle}
         />
       ) : null}
-      {annotateOpen ? (
-        <ImageAnnotatePanel
-          open
-          image={annotateImage}
-          sourceName={data.media?.name}
-          applying={applyingAnnotate}
-          onApply={applyAnnotate}
-          onClose={() => {
-            setAnnotateOpen(false);
-            setAnnotateImage(null);
-          }}
-        />
+      {displayStatus === "error" && generationError ? (
+        <button
+          type="button"
+          className="wc-node-generation-failure nodrag nowheel"
+          title={generationError}
+          onClick={() => setGenerationOpen(true)}
+        >
+          <AlertCircle aria-hidden="true" />
+          <span>{generationError}</span>
+        </button>
       ) : null}
-      {generationOpen ? (
-        <NodeGenerationPanel
-          nodeId={id}
-          data={data}
-          onClose={() => {
-            commitTransaction();
-            setGenerationOpen(false);
-          }}
-        />
-      ) : null}
-      {clipEditorOpen ? (
-        <Suspense fallback={null}>
-          <ClipEditorHost
-            nodeId={id}
-            data={data}
-            projectId={projectId}
-            cloudLinked={cloudLinked}
-            onClose={() => setClipEditorOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-    </div>
+    </CanvasNodeSurface>
   );
 });

@@ -523,6 +523,40 @@ export class MediaService {
     });
   }
 
+  /** A cover is a derived object of its video. Use the same lifecycle as image
+   * thumbnails so quota eviction and media deletion remove it, too. */
+  async saveVideoPoster(ownerId: string, mediaId: string, jpeg: Buffer, projectId?: string) {
+    const video = await this.requireOwned(ownerId, mediaId, projectId);
+    if (video.kind !== "video" || video.status !== "ready")
+      throw new MediaServiceError("VIDEO_NOT_READY", "请选择已完成的视频", 409);
+    const sharp = (await import("sharp")).default;
+    let safe: Buffer;
+    try {
+      if (!jpeg.subarray(0, 3).equals(Buffer.from([255, 216, 255]))) throw new Error();
+      safe = await sharp(jpeg, { limitInputPixels: 2_000_000, failOn: "error" })
+        .rotate()
+        .resize(720, 720, { fit: "inside", withoutEnlargement: true })
+        .jpeg({ quality: 82 })
+        .toBuffer();
+    } catch {
+      throw new MediaServiceError("INVALID_VIDEO_POSTER", "视频封面无效", 400);
+    }
+    await this.objects.write(thumbObjectKey(video.objectKey), bufferToAsyncIterable(safe), {
+      expectedSize: safe.byteLength,
+      maxBytes: THUMB_MAX_BYTES,
+      contentType: "image/jpeg",
+    });
+  }
+
+  /** The route must resolve a live publication before asking for this derivative. */
+  async openPublishedPoster(mediaId: string): Promise<PublicMediaContent> {
+    const video = await this.requireSignedMedia(mediaId, "video");
+    return {
+      media: { ...toPublicMedia(video), mimeType: "image/jpeg" },
+      object: await this.objects.open(thumbObjectKey(video.objectKey)),
+    };
+  }
+
   async openForSignedDelivery(
     mediaId: string,
     kind: MediaKind,
@@ -604,7 +638,12 @@ export class MediaService {
                 ? candidate
                 : null,
             );
-    if (!media) throw new MediaServiceError("MEDIA_NOT_FOUND", "没有找到这个素材", 404);
+    if (!media)
+      throw new MediaServiceError(
+        "MEDIA_NOT_FOUND",
+        "这张素材在服务器上已失效，请重新上传或重新生成",
+        404,
+      );
     return media;
   }
 
@@ -691,7 +730,11 @@ export class MediaService {
   private async requireSignedMedia(mediaId: string, kind: MediaKind) {
     const media = await this.metadata.getById(mediaId);
     if (!media || media.status !== "ready" || media.kind !== kind) {
-      throw new MediaServiceError("MEDIA_NOT_FOUND", "没有找到这个素材", 404);
+      throw new MediaServiceError(
+        "MEDIA_NOT_FOUND",
+        "这张素材在服务器上已失效，请重新上传或重新生成",
+        404,
+      );
     }
     return media;
   }

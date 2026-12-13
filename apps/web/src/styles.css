@@ -1,11 +1,18 @@
+@font-face {
+  font-family: "Canvas SC";
+  src: url("/fonts/canvas-sc.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+4E00-9FFF, U+FF01-FF5E;
+}
 :root {
-  /* 字体栈：系统 UI 字体优先（不下载 webfont，首屏零字体阻塞）。中文依次落到
+  /* 中文使用本地可变字重子集，缺失的字形依次落到
      苹方 / HarmonyOS Sans / MiSans / 微软雅黑 UI（UI 版字形与雅黑一致、行高更适合
      控件）/ 思源黑体；拉丁字母在 Windows 11 上用 Segoe UI Variable 的正文光学尺寸。 */
   --wc-font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI",
-    "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Microsoft YaHei",
-    "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif;
+    "Canvas SC", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI",
+    "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif;
   --wc-font-mono:
     ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   /* 品牌强调色（香槟金）：只用于小面积状态——选中指示、焦点环、进度/用量条、
@@ -101,10 +108,10 @@
 }
 
 /* 日夜切换整页交叉淡化（App.tsx applyTheme 的 View Transition）：
-   UA 默认 250ms 偏快，420ms 更柔和不闪眼；减少动效偏好在 JS 侧已跳过过渡。 */
+   UA 默认 250ms 偏快，260ms 让日夜切换不拖慢后续操作；减少动效偏好在 JS 侧已跳过过渡。 */
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 420ms;
+  animation-duration: 260ms;
   animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -215,35 +222,8 @@ textarea:focus-visible {
   opacity: 0;
 }
 
-.wc-pointer-pulse.is-enter .wc-pointer-pulse-ring {
-  animation: wc-pointer-pulse-enter 320ms cubic-bezier(0.22, 0.8, 0.3, 1) forwards;
-}
-
 .wc-pointer-pulse.is-press .wc-pointer-pulse-ring {
   border-color: color-mix(in srgb, var(--wc-accent) 70%, var(--wc-text));
-  animation: wc-pointer-pulse-press 260ms cubic-bezier(0.22, 0.8, 0.3, 1) forwards;
-}
-
-@keyframes wc-pointer-pulse-enter {
-  from {
-    opacity: 0.5;
-    transform: scale(0.55);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.18);
-  }
-}
-
-@keyframes wc-pointer-pulse-press {
-  from {
-    opacity: 0.78;
-    transform: scale(0.34);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.5);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -674,53 +654,34 @@ textarea:focus-visible {
   cursor: grabbing;
 }
 
-.wc-workspace.is-space-pan .react-flow__node,
-.wc-workspace.is-space-pan .react-flow__edge {
-  pointer-events: none !important;
+/* The pane is the drag target. Shield it once, rather than changing
+   pointer-events on every node, nested label, group handle and SVG edge.
+   Object dragging and connection auto-pan deliberately keep their real hit map. */
+.wc-workspace.is-space-pan .react-flow__pane::after,
+.wc-workspace.is-viewport-moving .react-flow__pane.dragging::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: auto;
 }
 
-/* Space 平移期间组合框与节点一样不参与命中：此时拖拽是平移，不是拖动组合。
-   header/resize 各自显式恢复了 pointer-events，需要逐项关闭。 */
-.wc-workspace.is-space-pan .wc-group-frame,
-.wc-workspace.is-space-pan .wc-group-frame-header,
-.wc-workspace.is-space-pan .wc-group-resize {
-  pointer-events: none;
-}
-
-/* 平移/拖拽手势期间组合框随视口整体位移；软件光栅化下大尺寸半透明填充+内阴影
-   每帧重光栅化会拖慢平移。与节点手势去阴影（.wc-node-surface）一致的手势降级：
-   保留组合边框（组合仍可见），去掉昂贵的填充与内阴影。 */
-/* 平移/拖拽手势期间组合框随视口整体位移；软件光栅化下组合框内的大量
-   子元素（17 个名称头 + 136 个 resize 把手）会让整层每帧重光栅化、拖慢平移。
-   与节点手势去阴影（.wc-node-surface）/连线隐藏效果层一致的降级：手势期间
-   组合边框仍可见，隐藏名称头与 resize 把手（它们在手势中不可操作），
-   手势结束后立即恢复。 */
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging) .wc-group-frame {
-  background: transparent;
+/* Space arms the hit shield; actual motion gets one paint downgrade.
+   Do not unmount every group header and resize handle twice per drag.
+   Dense groups keep a quiet hairline at rest and during motion. */
+.wc-workspace.is-dense .wc-group-frame:not(.is-selected) {
   box-shadow: none;
-  transition: none !important;
+  transition: border-color 130ms ease;
 }
 
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging) .wc-group-frame-header,
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging) .wc-group-resize {
-  display: none;
-}
-
-/* 移动期间关闭连线命中路径（含 Space 平移、拖拽平移与滚轮缩放），
-   只隐藏透明命中路径，基础连线 stroke 仍保持可见。 */
-.wc-workspace:is(.is-space-pan, .is-viewport-moving) .react-flow__edge-interaction {
-  display: none;
-}
-
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging, .is-connection-dragging)
-  .wc-edge-energy,
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging, .is-connection-dragging)
+.wc-workspace:is(.is-viewport-moving, .is-node-dragging, .is-connection-dragging) .wc-edge-energy,
+.wc-workspace:is(.is-viewport-moving, .is-node-dragging, .is-connection-dragging)
   .wc-edge-star-inbound,
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging, .is-connection-dragging)
+.wc-workspace:is(.is-viewport-moving, .is-node-dragging, .is-connection-dragging)
   .wc-edge-star-focus-ring,
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging, .is-connection-dragging)
+.wc-workspace:is(.is-viewport-moving, .is-node-dragging, .is-connection-dragging)
   .wc-edge-star-focus-core,
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging, .is-connection-dragging)
+.wc-workspace:is(.is-viewport-moving, .is-node-dragging, .is-connection-dragging)
   .wc-config-node-state
   i.is-ready {
   animation-play-state: paused;
@@ -728,8 +689,7 @@ textarea:focus-visible {
 
 /* Keep the base connection visible while removing expensive animated SVG
    layers from the gesture frame. They return immediately on pointer-up. */
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging, .is-connection-dragging)
-  .wc-edge-effect {
+.wc-workspace:is(.is-viewport-moving, .is-node-dragging, .is-connection-dragging) .wc-edge-effect {
   display: none;
 }
 
@@ -762,6 +722,12 @@ textarea:focus-visible {
 
 .react-flow__edge-interaction {
   pointer-events: stroke;
+}
+
+/* 多巴胺档的底色线比默认略实一点：四颗糖果粒子之间要能看出"这条线连着"，
+   否则彩色小点会像浮在空中。 */
+.wc-edge-renderer[data-edge-flow-style="dopamine"] .react-flow__edge-path {
+  stroke: color-mix(in srgb, var(--wc-text-secondary) 62%, transparent);
 }
 
 /* 跟随主题文字色：深色主题仍是近白 70%，浅色主题不再是浅底上的白线
@@ -797,24 +763,151 @@ textarea:focus-visible {
     stroke-width 140ms ease;
 }
 
-.wc-edge-energy {
+.wc-edge-effect {
+  /* 流光的速度基准：拖动预览 4.2s，闲置 7.2s，悬停回到 4.8s。 */
+  --wc-edge-flow-cycle: 4.8s;
+}
+
+.wc-edge-energy-rim {
   fill: none;
-  stroke: rgb(255 255 255 / 85%);
-  stroke-width: 1.6;
+  /* 只加"描边"，不加光晕：保留原来的白色流光，在奶油底上靠这圈香槟金
+     把轮廓托出来——比灰色更像品牌色，也比蓝/金整条实线克制。 */
+  stroke: color-mix(in srgb, var(--wc-brand) 82%, #4a3408);
+  stroke-width: 2.8;
   stroke-linecap: round;
   stroke-dasharray: 8 84;
-  opacity: 0.7;
+  opacity: 0.55;
   pointer-events: none;
   vector-effect: non-scaling-stroke;
-  animation: wc-edge-energy-flow 4.8s linear infinite;
+  animation: wc-edge-energy-flow var(--wc-edge-flow-cycle) linear infinite;
+}
+
+.wc-edge-energy {
+  fill: none;
+  stroke: rgb(255 255 255 / 92%);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-dasharray: 8 84;
+  opacity: 0.95;
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+  animation: wc-edge-energy-flow var(--wc-edge-flow-cycle) linear infinite;
+}
+
+/* 深色主题本身对比足够，去掉金边描边，保持一根干净的白线。 */
+:root[data-theme="dark"] .wc-edge-energy-rim {
+  opacity: 0;
+}
+
+/* 选中的连线本来就把流光换成深色实线，金边会让它显得脏，直接收掉。 */
+.react-flow__edge.selected .wc-edge-energy-rim {
+  opacity: 0;
+}
+
+/* 多巴胺档：六颗糖果色粒子按 1/6 周期错相，沿连线转圈。
+   每颗只占 7/156（约 4.5%），六颗合计约 27%，看起来是"彩色糖豆在跑"，
+   不会连成一条花线。 */
+.wc-edge-effect--dopamine {
+  --wc-dopamine-cycle: 3.8s;
+}
+
+/* 常驻的 .is-ambient 会把整组压到 .7，糖果色会发灰；这档单独抬回 .92。 */
+.wc-edge-effect--dopamine.is-ambient {
+  opacity: 0.92;
+}
+
+.wc-edge-effect--dopamine.is-active {
+  --wc-dopamine-cycle: 3s;
+}
+
+.react-flow__edge:hover .wc-edge-effect--dopamine {
+  --wc-dopamine-cycle: 3s;
+}
+
+.wc-edge-dopamine {
+  fill: none;
+  stroke: var(--wc-dopamine-color, #d94f7e);
+  stroke-width: 4.6;
+  stroke-linecap: round;
+  stroke-dasharray: 7 149;
+  opacity: 0.95;
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+  animation: wc-edge-energy-flow var(--wc-dopamine-cycle) linear infinite;
+}
+
+.wc-edge-dopamine--rose {
+  --wc-dopamine-color: #d94f7e;
+}
+
+.wc-edge-dopamine--amber {
+  --wc-dopamine-color: #b87312;
+}
+
+.wc-edge-dopamine--coral {
+  --wc-dopamine-color: #c85a45;
+}
+
+.wc-edge-dopamine--lime {
+  --wc-dopamine-color: #3f925a;
+}
+
+.wc-edge-dopamine--teal {
+  --wc-dopamine-color: #2f8f86;
+}
+
+.wc-edge-dopamine--violet {
+  --wc-dopamine-color: #7261cf;
+}
+
+/* 六颗粒子等距错相：0 / -1/6 / -2/6 … -5/6。 */
+.wc-edge-dopamine--amber {
+  animation-delay: calc(var(--wc-dopamine-cycle) * -0.1667);
+}
+
+.wc-edge-dopamine--coral {
+  animation-delay: calc(var(--wc-dopamine-cycle) * -0.3333);
+}
+
+.wc-edge-dopamine--lime {
+  animation-delay: calc(var(--wc-dopamine-cycle) * -0.5);
+}
+
+.wc-edge-dopamine--teal {
+  animation-delay: calc(var(--wc-dopamine-cycle) * -0.6667);
+}
+
+.wc-edge-dopamine--violet {
+  animation-delay: calc(var(--wc-dopamine-cycle) * -0.8333);
+}
+
+:root[data-theme="dark"] .wc-edge-dopamine--rose {
+  --wc-dopamine-color: #ff9ec0;
+}
+
+:root[data-theme="dark"] .wc-edge-dopamine--amber {
+  --wc-dopamine-color: #ffc06a;
+}
+
+:root[data-theme="dark"] .wc-edge-dopamine--coral {
+  --wc-dopamine-color: #ff9d86;
+}
+
+:root[data-theme="dark"] .wc-edge-dopamine--lime {
+  --wc-dopamine-color: #8fe0a5;
+}
+
+:root[data-theme="dark"] .wc-edge-dopamine--teal {
+  --wc-dopamine-color: #7fd8cd;
+}
+
+:root[data-theme="dark"] .wc-edge-dopamine--violet {
+  --wc-dopamine-color: #b3a6ff;
 }
 
 .wc-edge-effect.is-ambient {
   opacity: 0.7;
-}
-
-.wc-edge-effect.is-ambient .wc-edge-energy {
-  animation: wc-edge-energy-flow 7.2s linear infinite;
+  --wc-edge-flow-cycle: 7.2s;
 }
 
 .wc-edge-effect.is-ambient .wc-edge-star-inbound,
@@ -823,8 +916,9 @@ textarea:focus-visible {
   animation: none;
 }
 
-.react-flow__edge:hover .wc-edge-effect.is-ambient .wc-edge-energy {
-  animation: wc-edge-energy-flow 4.8s linear infinite;
+.react-flow__edge:hover .wc-edge-effect.is-ambient {
+  opacity: 1;
+  --wc-edge-flow-cycle: 4.8s;
 }
 
 .react-flow__edge:hover .wc-edge-effect.is-ambient .wc-edge-star-inbound {
@@ -841,10 +935,6 @@ textarea:focus-visible {
 }
 
 .wc-edge-effect.is-active {
-  opacity: 1;
-}
-
-.react-flow__edge:hover .wc-edge-effect.is-ambient {
   opacity: 1;
 }
 
@@ -1158,7 +1248,7 @@ textarea:focus-visible {
     0 0 0 1px color-mix(in srgb, var(--wc-text) 8%, transparent),
     0 5px 12px -6px rgb(0 0 0 / 60%),
     0 18px 30px -22px rgb(0 0 0 / 74%);
-  transform: translateY(-1px);
+  /* Keep the surface aligned with its frame and ports at every zoom level. */
 }
 
 .react-flow__node-weftcanvas:hover:not(.selected):not(.dragging) .wc-node-surface {
@@ -1171,7 +1261,6 @@ textarea:focus-visible {
   box-shadow:
     0 0 0 1.5px rgb(255 255 255 / 26%),
     0 8px 28px rgb(0 0 0 / 46%);
-  transform: translateY(-1px);
 }
 
 .react-flow__node-weftcanvas.selected .wc-node-type-label {
@@ -1266,23 +1355,25 @@ textarea:focus-visible {
   display: block;
 }
 
-/* Keep navigation composited even when a project fills the viewport. */
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging) .wc-node-surface {
+/* A dense board keeps one warm viewport layer and a stable node finish.
+   Promoting the whole surface and repainting shadows on pointer-down stalls pan. */
+.wc-workspace.is-dense .react-flow__node-weftcanvas:not(.selected) .wc-node-surface,
+.wc-workspace.is-dense:is(.is-viewport-moving, .is-node-dragging) .wc-node-surface {
   box-shadow: none !important;
   transition: none !important;
 }
 
 .wc-workspace.is-node-dragging .react-flow__node-weftcanvas.selected,
-.wc-workspace:is(.is-space-pan, .is-viewport-moving) .react-flow__viewport {
+.wc-workspace:is(.is-dense, .is-viewport-moving) .react-flow__viewport {
   will-change: transform;
 }
 
-.wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging) .wc-node-surface::after {
+.wc-workspace.is-dense .react-flow__node-weftcanvas:not(.selected) .wc-node-surface::after,
+.wc-workspace.is-dense:is(.is-viewport-moving, .is-node-dragging) .wc-node-surface::after {
   display: none !important;
 }
 
-.wc-workspace.is-overview-zoom:is(.is-space-pan, .is-viewport-moving, .is-node-dragging)
-  .wc-node-port-zone {
+.wc-workspace.is-overview-zoom:is(.is-viewport-moving, .is-node-dragging) .wc-node-port-zone {
   visibility: hidden;
 }
 
@@ -1663,9 +1754,14 @@ textarea:focus-visible {
 .wc-node-port-zone--classic {
   width: 132px;
   height: 132px;
+  /* Opacity alone still builds hundreds of compositing fragments for
+     invisible gradients, SVG glyphs and masks. Retain the measured box. */
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 130ms ease;
+  transition:
+    opacity 130ms ease,
+    visibility 0s linear 130ms;
 }
 
 .wc-node-port-zone--compact .wc-node-port,
@@ -1698,7 +1794,9 @@ textarea:focus-visible {
    body without first hovering the node: a hover-only reveal would otherwise
    leave it hidden (pointer-events:none) exactly where the user aims. */
 .wc-workspace.is-connection-dragging .wc-node-port-zone--classic {
+  visibility: visible;
   opacity: 1;
+  transition-delay: 0s;
 }
 
 .react-flow__node-weftcanvas:hover .wc-node-port-zone--classic .wc-node-port,
@@ -2390,11 +2488,7 @@ textarea:focus-visible {
   gap: 3px;
 }
 
-/* --- 加号 hover popover（替代节点类型常驻列表）------------------------------
-   把 5 个节点类型按钮收进一个 hover/聚焦展开的面板，常驻只显示一个质感加号。
-   wrapper 容纳按钮 + popover；popover 默认隐藏，wrapper hover / focus-within
-   触发；用 transform+opacity 过渡；宽度大于 rail 自身，避免鼠标移到面板时断
-   hover 收回；键盘可用（聚焦加号会展开面板）。 */
+/* NodeCreateMenu owns hover grace, pinned clicks, touch and keyboard focus. */
 .wc-create-rail-plus-wrapper {
   position: relative;
   display: flex;
@@ -2462,9 +2556,7 @@ textarea:focus-visible {
     transform 180ms cubic-bezier(0.22, 0.8, 0.26, 1);
 }
 
-/* popover 自身 hover 也保持展开（鼠标从加号滑到面板上时不会断 hover） */
-.wc-create-rail-plus-wrapper:hover .wc-create-rail-popover,
-.wc-create-rail-plus-wrapper:focus-within .wc-create-rail-popover {
+.wc-create-rail-plus-wrapper[data-open="true"] .wc-create-rail-popover {
   opacity: 1;
   pointer-events: auto;
   transform: translateX(0);
@@ -2586,6 +2678,9 @@ textarea:focus-visible {
     transparent 70%
   );
   transform: translateX(-100%);
+}
+.wc-create-rail-community-wrapper:is(:hover, :focus-within, .is-open)
+  .wc-community-skeleton::after {
   animation: wc-community-shimmer 1.6s ease-in-out infinite;
 }
 
@@ -2600,7 +2695,7 @@ textarea:focus-visible {
   -webkit-backdrop-filter: none;
 }
 
-:root[data-wc-motion="lite"] .wc-community-skeleton::after {
+:root[data-wc-motion="lite"] .wc-create-rail .wc-community-skeleton::after {
   animation: none;
 }
 
@@ -2823,7 +2918,9 @@ textarea:focus-visible {
 .wc-card-preview {
   position: fixed;
   inset: 0;
-  z-index: 150;
+  /* 首页是一整块 fixed 层（z-index 200），预览层必须压在它上面，否则点开
+     卡片只会看到首页被静音——弹层在 DOM 里、却整个被盖住。 */
+  z-index: 600;
   display: grid;
   place-items: center;
   padding: 28px;
@@ -3019,6 +3116,66 @@ textarea:focus-visible {
   white-space: pre-wrap;
   scrollbar-width: thin;
   overscroll-behavior: contain;
+}
+
+/* 相关作品：同一作者的其它几件。点一张就换一张，不用退出弹层再重进。 */
+.wc-card-preview-related {
+  display: flex;
+  flex: 0 0 auto;
+  min-height: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wc-card-preview-related-strip {
+  display: flex;
+  gap: 7px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+}
+
+.wc-card-preview-related-strip > button {
+  display: flex;
+  width: 66px;
+  flex: 0 0 auto;
+  padding: 0;
+  flex-direction: column;
+  gap: 4px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wc-card-preview-related-strip img {
+  display: block;
+  width: 66px;
+  height: 66px;
+  border-radius: 8px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--wc-border) 78%, transparent);
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms ease;
+}
+
+.wc-card-preview-related-strip > button:hover img,
+.wc-card-preview-related-strip > button:focus-visible img {
+  transform: translateY(-2px);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--wc-border-strong) 90%, transparent),
+    0 8px 16px -10px rgb(0 0 0 / 45%);
+}
+
+.wc-card-preview-related-strip > button > span {
+  overflow: hidden;
+  color: var(--wc-text-tertiary);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wc-card-preview-action {
@@ -4347,13 +4504,7 @@ textarea:focus-visible {
   }
 }
 
-.wc-workspace:has(> .wc-director-stage) > .wc-flow-shell,
-.wc-workspace:has(> .wc-director-loading) > .wc-flow-shell {
-  display: none;
-}
-
-.wc-workspace:has(> .wc-director-stage) > .wc-topbar,
-.wc-workspace:has(> .wc-director-loading) > .wc-topbar {
+.wc-workspace[data-director-open] > :is(.wc-flow-shell, .wc-topbar) {
   display: none;
 }
 
@@ -8674,5 +8825,903 @@ textarea:focus-visible {
 @media (max-width: 720px) {
   .wc-agent-drawer.wc-agent-drawer--refined {
     grid-template-rows: 56px minmax(0, 1fr) clamp(160px, 30vh, 220px);
+  }
+}
+
+/* ===================== 批量改提示词弹窗（框选后批量操作） ===================== */
+.wc-batch-prompt-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 66%);
+  animation: wc-shortcuts-backdrop-in 130ms ease-out both;
+}
+
+.wc-batch-prompt-dialog {
+  display: grid;
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(680px, calc(100dvh - 32px));
+  gap: 12px;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--wc-border-strong);
+  border-radius: 8px;
+  color: var(--wc-text);
+  background: var(--wc-surface-raised);
+  box-shadow: 0 28px 90px rgb(0 0 0 / 48%);
+  animation: wc-shortcuts-panel-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.wc-batch-prompt-head {
+  display: grid;
+  gap: 3px;
+}
+
+.wc-batch-prompt-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 680;
+  letter-spacing: 0;
+}
+
+.wc-batch-prompt-count {
+  color: var(--wc-text-tertiary);
+  font-size: 10.5px;
+  letter-spacing: 0;
+}
+
+.wc-batch-prompt-modes {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--wc-border);
+  border-radius: 7px;
+  background: var(--wc-surface-muted);
+}
+
+.wc-batch-prompt-modes button {
+  flex: 1;
+  height: 30px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--wc-text-secondary);
+  background: transparent;
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.wc-batch-prompt-modes button:hover {
+  color: var(--wc-text);
+}
+
+.wc-batch-prompt-modes button.is-active {
+  color: var(--wc-text);
+  background: var(--wc-surface-strong);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wc-text) 10%, transparent);
+}
+
+.wc-batch-prompt-fields {
+  display: grid;
+  gap: 9px;
+}
+
+.wc-batch-prompt-fields > label {
+  display: grid;
+  gap: 5px;
+}
+
+.wc-batch-prompt-fields > label > span {
+  color: var(--wc-text-secondary);
+  font-size: 10.5px;
+  letter-spacing: 0;
+}
+
+.wc-batch-prompt-fields textarea {
+  min-height: 52px;
+  padding: 8px 9px;
+  border: 1px solid var(--wc-border-strong);
+  border-radius: 7px;
+  color: var(--wc-text);
+  background: var(--wc-surface);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  letter-spacing: 0;
+  resize: vertical;
+}
+
+.wc-batch-prompt-fields textarea:focus-visible {
+  border-color: var(--wc-accent);
+  outline: 0;
+}
+
+.wc-batch-prompt-preview {
+  display: grid;
+  gap: 6px;
+  padding: 10px 11px;
+  border: 1px solid var(--wc-border);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--wc-surface-muted) 82%, transparent);
+}
+
+.wc-batch-prompt-preview-label {
+  color: var(--wc-text-tertiary);
+  font-size: 10px;
+  letter-spacing: 0;
+}
+
+.wc-batch-prompt-preview p {
+  margin: 0;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.55;
+  letter-spacing: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.wc-batch-prompt-preview-before {
+  color: var(--wc-text-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--wc-danger, #b4544a) 55%, transparent);
+}
+
+.wc-batch-prompt-preview-after {
+  color: var(--wc-text);
+}
+
+.wc-batch-prompt-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.wc-batch-prompt-foot button {
+  min-width: 84px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--wc-border);
+  border-radius: 6px;
+  color: var(--wc-text-secondary);
+  background: var(--wc-surface-raised);
+  font-size: 11px;
+  font-weight: 640;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.wc-batch-prompt-foot button:hover,
+.wc-batch-prompt-foot button:focus-visible {
+  border-color: var(--wc-border-strong);
+  color: var(--wc-text);
+  outline: 0;
+}
+
+.wc-batch-prompt-foot button.is-primary {
+  border-color: color-mix(in srgb, var(--wc-accent) 46%, var(--wc-border));
+  color: var(--wc-text);
+  background: color-mix(in srgb, var(--wc-accent) 16%, var(--wc-surface-raised));
+}
+
+.wc-batch-prompt-foot button.is-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wc-batch-prompt-backdrop,
+  .wc-batch-prompt-dialog {
+    animation: none;
+  }
+}
+
+/* ===================== 批量生成弹窗（报价确认 → 顺序提交 → 汇总） ===================== */
+.wc-batch-gen-list {
+  display: grid;
+  gap: 4px;
+  min-height: 0;
+}
+
+.wc-batch-gen-skipped {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--wc-border);
+}
+
+.wc-batch-gen-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--wc-border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--wc-surface-muted) 72%, transparent);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.wc-batch-gen-row-name {
+  overflow: hidden;
+  color: var(--wc-text);
+  font-weight: 620;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wc-batch-gen-row-model {
+  overflow: hidden;
+  color: var(--wc-text-tertiary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wc-batch-gen-row-credit {
+  flex: 1;
+  color: var(--wc-text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.wc-batch-gen-row-credit.is-error {
+  color: var(--wc-danger, #b4544a);
+}
+
+.wc-batch-gen-row-index {
+  color: var(--wc-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wc-batch-gen-row-note {
+  flex: 1;
+  overflow: hidden;
+  color: var(--wc-text-tertiary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wc-batch-gen-row-state {
+  flex: none;
+  width: 14px;
+  color: var(--wc-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.wc-batch-gen-row.is-submitted {
+  border-color: color-mix(in srgb, var(--wc-success, #4a8f6d) 42%, var(--wc-border));
+}
+
+.wc-batch-gen-row.is-submitted .wc-batch-gen-row-state {
+  color: var(--wc-success, #4a8f6d);
+}
+
+.wc-batch-gen-row.is-failed {
+  border-color: color-mix(in srgb, var(--wc-danger, #b4544a) 42%, var(--wc-border));
+}
+
+.wc-batch-gen-row.is-failed .wc-batch-gen-row-state {
+  color: var(--wc-danger, #b4544a);
+}
+
+.wc-batch-gen-row.is-ambiguous .wc-batch-gen-row-state {
+  color: var(--wc-warning, #b48a3f);
+}
+
+.wc-batch-gen-row.is-skipped {
+  opacity: 0.62;
+}
+
+.wc-batch-gen-row.is-submitting .wc-batch-gen-row-state {
+  animation: wc-batch-gen-spin 900ms linear infinite;
+}
+
+@keyframes wc-batch-gen-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.wc-batch-gen-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--wc-accent) 34%, var(--wc-border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--wc-accent) 10%, var(--wc-surface-muted));
+  font-size: 11px;
+}
+
+.wc-batch-gen-total strong {
+  color: var(--wc-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 680;
+}
+
+.wc-batch-gen-note {
+  padding: 8px 11px;
+  border: 1px dashed var(--wc-border-strong);
+  border-radius: 6px;
+  color: var(--wc-text-secondary);
+  background: color-mix(in srgb, var(--wc-surface-muted) 82%, transparent);
+  font-size: 10.5px;
+  letter-spacing: 0;
+}
+
+.wc-batch-gen-note.is-error {
+  border-color: color-mix(in srgb, var(--wc-danger, #b4544a) 42%, var(--wc-border));
+  color: var(--wc-danger, #b4544a);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wc-batch-gen-row.is-submitting .wc-batch-gen-row-state {
+    animation: none;
+  }
+}
+
+/* --- 卡片预览弹层的结构样式 -------------------------------------------
+   这一段原本只在 styles-workbench.css（画布路由懒加载）里，首页、
+   灵感广场根本拿不到——点开一张作品，右栏没有作者行、关闭按钮
+   贴着标题、大图也不居中。预览层是两边公用的，就该归全局样式。 */
+
+.wc-card-preview-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wc-card-preview-count {
+  flex: 0 0 auto;
+  color: var(--wc-text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wc-card-preview-close:hover {
+  color: var(--wc-text);
+  background: var(--wc-surface-strong);
+}
+
+.wc-card-preview-close svg {
+  width: 15px;
+  height: 15px;
+}
+
+.wc-card-preview-canvas > img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 6px;
+  object-fit: contain;
+  box-shadow: 0 10px 34px rgb(0 0 0 / 34%);
+}
+
+.wc-card-preview-state {
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  color: var(--wc-text-tertiary);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.wc-card-preview-state svg {
+  width: 18px;
+  height: 18px;
+}
+
+.wc-card-preview-retry:hover {
+  color: var(--wc-text);
+  border-color: var(--wc-accent);
+}
+
+.wc-card-preview-retry svg {
+  width: 12px;
+  height: 12px;
+}
+
+.wc-card-preview-nav:hover {
+  border-color: color-mix(in srgb, var(--wc-accent) 52%, transparent);
+  background: var(--wc-surface-raised);
+}
+
+.wc-card-preview-nav.is-prev {
+  left: 12px;
+}
+
+.wc-card-preview-nav.is-next {
+  right: 12px;
+}
+
+.wc-card-preview-nav svg {
+  width: 16px;
+  height: 16px;
+  transition: transform var(--wc-dur-hover) var(--wc-ease-out);
+}
+
+/* 箭头朝翻页方向让半拍，提示「这边还有图」。按钮本体的 translateY(-50%)
+   在容器上，箭头位移不会破坏垂直居中。 */
+.wc-card-preview-nav.is-prev:hover svg {
+  transform: translateX(-2px);
+}
+
+.wc-card-preview-nav.is-next:hover svg {
+  transform: translateX(2px);
+}
+
+.wc-card-preview-thumbstrip button {
+  flex: 0 0 auto;
+  width: 46px;
+  height: 36px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--wc-border) 82%, transparent);
+  border-radius: 5px;
+  background: var(--wc-surface-strong);
+  cursor: pointer;
+  opacity: 0.62;
+  transform: translateY(0);
+  transition:
+    opacity var(--wc-dur-hover) var(--wc-ease-out),
+    transform var(--wc-dur-hover) var(--wc-ease-out),
+    border-color var(--wc-dur-hover) var(--wc-ease-out);
+}
+
+.wc-card-preview-thumbstrip button:hover {
+  opacity: 1;
+  transform: translateY(-1px);
+}
+
+/* 当前图抬起一格 + 品牌色描边，翻页时眼睛不用重新找。 */
+.wc-card-preview-thumbstrip button.is-active {
+  border-color: color-mix(in srgb, var(--wc-brand) 62%, var(--wc-border));
+  opacity: 1;
+  transform: translateY(-1px);
+}
+
+.wc-card-preview-thumbstrip img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.wc-card-preview-meta {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--wc-text-tertiary);
+  font-size: 11px;
+}
+
+.wc-card-preview-meta > span {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.wc-card-preview-meta svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+
+.wc-card-preview-prompt-block {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wc-card-preview-prompt-label {
+  flex: 0 0 auto;
+  color: var(--wc-text-tertiary);
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.wc-card-preview-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wc-card-preview-action.is-primary {
+  border: 1px solid color-mix(in srgb, var(--wc-accent) 46%, transparent);
+  color: var(--wc-text);
+  background: color-mix(in srgb, var(--wc-accent) 16%, var(--wc-surface-raised));
+}
+
+.wc-card-preview-action.is-primary:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--wc-accent) 62%, transparent);
+  background: color-mix(in srgb, var(--wc-accent) 24%, var(--wc-surface-raised));
+  transform: translateY(-0.5px);
+}
+
+.wc-card-preview-action.is-secondary {
+  border: 1px solid color-mix(in srgb, var(--wc-border-strong) 78%, transparent);
+  color: var(--wc-text-secondary);
+  background: transparent;
+}
+
+.wc-card-preview-action.is-secondary:hover:not(:disabled) {
+  color: var(--wc-text);
+  background: var(--wc-surface-strong);
+}
+
+.wc-card-preview-action:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.wc-card-preview-action.is-busy:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.wc-card-preview-action svg {
+  width: 14px;
+  height: 14px;
+}
+
+.wc-card-preview-footnote {
+  flex: 0 0 auto;
+  color: var(--wc-text-tertiary);
+  font-size: 10.5px;
+}
+
+/* --- 厂商标志 / 厂商选择器面板 -------------------------------------------
+   这些规则原本只在 styles-workbench.css（画布路由懒加载），但模型选择器
+   在首页生成框、灵感广场、节点面板里都要用；不迁过来就只剩
+   一个没尺寸的空盒子。 */
+
+.wc-agent-model-menu .wc-agent-model-tabs > button {
+  display: flex;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--wc-text-secondary);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 560;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color 130ms ease,
+    background-color 130ms ease,
+    border-color 130ms ease;
+}
+
+.wc-agent-model-menu .wc-agent-model-tabs > button:hover {
+  color: var(--wc-text);
+  background: var(--wc-surface-strong);
+}
+
+.wc-agent-model-menu .wc-agent-model-tabs > button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wc-agent-model-menu .wc-agent-model-tabs > button > i {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--wc-text-tertiary);
+  background: color-mix(in srgb, var(--wc-text) 8%, transparent);
+  font-size: 10px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.wc-cat-select-menu.wc-agent-model-menu {
+  /* 面板内部统一用这条兜底发丝线：chrome 令牌取不到时退到正文色 9%。 */
+  --wc-panel-hairline: var(
+    --wc-chrome-hairline,
+    color-mix(in srgb, var(--wc-text) 9%, transparent)
+  );
+  border: 1px solid var(--wc-chrome-border, var(--wc-border-strong));
+  border-radius: 14px;
+  background: var(--wc-chrome-surface, var(--wc-surface-raised));
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 7%) inset,
+    0 28px 64px -28px rgb(0 0 0 / 55%),
+    0 10px 24px -14px rgb(0 0 0 / 34%);
+}
+
+.wc-cat-select-menu.wc-agent-model-menu .wc-agent-model-tabs {
+  width: 148px;
+  gap: 3px;
+  padding: 10px 8px;
+  /* 用正文色 4% 混出一层中性浅灰底：混品牌色会变成米黄（浅色主题的
+     surface-muted 就是暖的），而白卡要靠这层底才能“浮”出来。 */
+  background: color-mix(in srgb, var(--wc-text) 4%, var(--wc-surface-raised));
+}
+
+.wc-agent-model-menu .wc-agent-model-tabs > button {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--wc-text-secondary);
+}
+
+.wc-agent-model-menu .wc-agent-model-tabs > button:hover {
+  color: var(--wc-text);
+  background: color-mix(in srgb, var(--wc-surface-raised) 52%, transparent);
+}
+
+.wc-agent-model-menu .wc-agent-model-tabs > button.is-active {
+  color: var(--wc-text);
+  background: var(--wc-surface-raised);
+  border-color: transparent;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--wc-text) 10%, transparent),
+    0 1px 0 var(--wc-panel-hairline) inset;
+}
+
+/* 厂商标在竖栏里要比模型行里更大一点：竖栏宽 148px，图标太小就只剩一个色块。 */
+.wc-agent-model-menu .wc-agent-model-tabs > button > .wc-vendor-icon {
+  --wc-vendor-size: 17px;
+}
+
+/* 激活卡片再压一层轻影，让“选中”和“悬停”不是同一种白。 */
+.wc-agent-model-menu .wc-agent-model-tabs > button.is-active {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--wc-text) 10%, transparent),
+    0 1px 2px rgb(16 20 18 / 7%),
+    0 8px 18px -12px rgb(16 20 18 / 34%);
+}
+
+.wc-app[data-theme="dark"] .wc-agent-model-menu .wc-agent-model-tabs > button.is-active {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--wc-text) 14%, transparent),
+    0 8px 20px -12px rgb(0 0 0 / 78%);
+}
+
+.wc-cat-select-menu.wc-agent-model-menu .wc-cat-select-options {
+  gap: 4px;
+  padding: 10px;
+}
+
+.wc-agent-model-menu .wc-cat-select-options > button {
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+}
+
+.wc-agent-model-menu .wc-cat-select-options > button:hover {
+  background: color-mix(in srgb, var(--wc-text) 4%, transparent);
+}
+
+.wc-agent-model-menu .wc-cat-select-options > button.is-selected:hover {
+  /* 纯明度聚焦：抬一级的表面 + 一圈中性细环 + 极轻的外投影。不用彩色高亮——
+     香槟金在这种小面积深色卡片上会发黄发脏，中性灰阶反而更像成品质感。 */
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--wc-text) 6%, var(--wc-surface-strong)),
+    var(--wc-surface-strong)
+  );
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--wc-text) 11%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--wc-text) 16%, transparent),
+    0 10px 24px -16px rgb(0 0 0 / 55%);
+}
+
+:root[data-theme="light"] .wc-agent-model-menu .wc-cat-select-options > button.is-selected:hover {
+  background: color-mix(in srgb, var(--wc-text) 3%, var(--wc-surface-raised));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--wc-text) 9%, transparent),
+    0 12px 24px -18px color-mix(in srgb, var(--wc-text) 70%, transparent);
+}
+
+.wc-agent-model-menu .wc-cat-select-option-price {
+  padding: 0;
+  border: 0;
+  color: var(--wc-text-tertiary);
+  background: none;
+  font-size: 10.5px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+}
+
+.wc-agent-model-menu .wc-cat-select-options > button.is-selected .wc-cat-select-option-price {
+  color: var(--wc-text-secondary);
+}
+
+.wc-agent-model-menu .wc-cat-select-check {
+  color: var(--wc-text-secondary);
+}
+
+.wc-agent-model-menu .wc-cat-select-options > button {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.wc-agent-model-menu .wc-agent-model-tabs > button > span:not(.wc-vendor-icon) {
+  flex: 1 1 auto;
+  text-align: start;
+}
+
+/* 模型菜单标题（与 Agent 抽屉同一份）*/
+.wc-cat-select-menu-head {
+  display: flex;
+  min-width: 0;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 2px 2px;
+  padding: 2px 6px 10px;
+  /* 这里不用 --wc-panel-hairline：分类选择器（CategorizedModelSelect）也用这一块，
+     它不在 .wc-agent-model-menu 里，拿不到那条兜底变量。 */
+  border-bottom: 1px solid
+    var(--wc-chrome-hairline, color-mix(in srgb, var(--wc-text) 9%, transparent));
+}
+
+.wc-cat-select-menu-head strong {
+  color: var(--wc-text);
+  font-size: 12.5px;
+  font-weight: 680;
+}
+
+.wc-cat-select-menu-head span {
+  color: var(--wc-text-tertiary);
+  font-size: 10px;
+  font-weight: 540;
+}
+
+/* Generation only. The shared entry tab rule wraps into *columns* in a
+   vertical flexbox, clipping the remaining vendors on short windows. */
+.wc-cat-select-menu.wc-agent-model-menu.wc-generation-picker .wc-agent-model-tabs {
+  /* Leave room for the full bilingual label, count and a non-overlay scrollbar. */
+  width: 176px;
+  flex-flow: column nowrap;
+  gap: 1px;
+  padding: 6px;
+  scroll-padding-block-start: calc(var(--picker-row) + 7px);
+  overscroll-behavior: contain;
+}
+.wc-generation-picker .wc-agent-model-tabs > button {
+  height: var(--picker-row);
+  flex: none;
+  padding-inline: 7px;
+  gap: 5px;
+}
+.wc-generation-picker .wc-agent-model-tabs > button:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--wc-surface-raised);
+}
+.wc-picker-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.wc-generation-picker .wc-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 43px;
+  padding-inline: 15px;
+  border-bottom: 1px solid var(--wc-panel-hairline);
+  color: var(--wc-text-secondary);
+}
+.wc-picker-search input {
+  padding: 0;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--wc-text);
+  background: transparent;
+  border: 0;
+  outline: 0;
+}
+.wc-picker-search:focus-within {
+  box-shadow: inset 0 -2px var(--wc-accent);
+}
+.wc-picker-search input::placeholder {
+  color: var(--wc-text-secondary);
+}
+.wc-picker-search button {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.wc-picker-search button:hover {
+  background: var(--wc-surface-muted);
+}
+.wc-picker-search span {
+  white-space: nowrap;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.wc-cat-select-menu.wc-agent-model-menu.wc-generation-picker .wc-cat-select-options {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+.wc-generation-picker .wc-cat-select-promo-note,
+.wc-picker-empty {
+  grid-column: 1 / -1;
+}
+.wc-generation-picker .wc-cat-select-option-copy {
+  flex-wrap: wrap;
+  gap: 2px 7px;
+}
+.wc-generation-picker .wc-cat-select-option-copy strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.wc-generation-picker .wc-cat-select-options > button {
+  padding: 8px 9px;
+}
+:root:not([data-theme="light"]) .wc-generation-picker .wc-vendor-icon {
+  color: color-mix(in srgb, var(--wc-vendor-brand) 55%, var(--wc-text));
+}
+.wc-picker-empty {
+  padding: 14px;
+  color: var(--wc-text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+@media (max-width: 559px) {
+  .wc-cat-select-menu.wc-agent-model-menu.wc-generation-picker {
+    flex-direction: column;
+  }
+  .wc-cat-select-menu.wc-agent-model-menu.wc-generation-picker .wc-agent-model-tabs {
+    width: 100%;
+    flex-flow: row nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-padding-block-start: 0;
+    border: 0;
+    scrollbar-width: none;
+  }
+  .wc-generation-picker .wc-agent-model-tabs > button {
+    width: auto;
+    height: 29px;
+  }
+  .wc-generation-picker .wc-picker-search {
+    min-height: 37px;
+    padding-inline: 10px;
+    gap: 5px;
   }
 }

@@ -62,8 +62,9 @@ test("audio workbench keeps modality-correct copy instead of video placeholder",
     "placeholder",
     "描述音乐风格与情绪，或写下要说的话……",
   );
-  // 音频页曾借用视频示例卡（卡上是视频模型与成片），现在是音频专属的说明，
-  // 不再出现"示例预览"的图片墙。
-  await expect(page.locator(".wc-direct-sample-note")).toContainText("播放器");
-  await expect(page.locator(".wc-direct-result-tile")).toHaveCount(0);
+  await expect(page.locator(".wc-direct-result-blank")).toContainText("生成的音频");
+  await expect(
+    page.locator(".wc-direct-result-tile, .wc-direct-samples, .wc-audio-ideas"),
+  ).toHaveCount(0);
+  await expect(page.locator("[data-direct-prompt]")).toHaveValue("");
 });

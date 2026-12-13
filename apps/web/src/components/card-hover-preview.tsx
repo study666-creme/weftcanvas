@@ -82,10 +82,26 @@ export function CardHoverPreview({ source }: { source: CardHoverPreviewSource | 
   const closingRef = useRef(false);
   const latestPointer = useRef<{ x: number; y: number } | null>(null);
   const moveFrame = useRef(0);
+  // 浮层跟随不复用 React state：每帧 setState 会让整棵预览（含 <img>）
+  // 参与 diff，鼠标一动就有一帧延迟，用户感知就是"发黏"。这里直接改
+  // 浮层的 left/top/width，React 只在开场/换图时重渲染一次。
+  const figureRef = useRef<HTMLElement | null>(null);
+  const viewportRef = useRef<{ width: number; height: number }>(readViewportSize());
+  const aspectRef = useRef(1);
+  const captionRef = useRef("");
 
   useEffect(() => {
     displayRef.current = display;
+    captionRef.current = display?.title ?? "";
   }, [display]);
+
+  useEffect(() => {
+    aspectRef.current = aspect;
+  }, [aspect]);
+
+  useEffect(() => {
+    viewportRef.current = viewport;
+  }, [viewport]);
 
   useEffect(() => {
     closingRef.current = closing;
@@ -94,13 +110,28 @@ export function CardHoverPreview({ source }: { source: CardHoverPreviewSource | 
   // 持续记录鼠标位置：浮层出现时才能立刻贴上去，不用等下一次移动。
   useEffect(() => {
     if (!canHover) return;
+    const paintPlacement = () => {
+      const figure = figureRef.current;
+      const pointer = latestPointer.current;
+      if (!figure || !pointer || !displayRef.current || closingRef.current) return;
+      const next = computeHoverPreviewPlacement({
+        anchor: pointer,
+        viewport: viewportRef.current,
+        aspect: aspectRef.current,
+        hasCaption: Boolean(captionRef.current),
+      });
+      figure.style.left = `${next.left}px`;
+      figure.style.top = `${next.top}px`;
+      figure.style.width = `${next.width}px`;
+      figure.style.maxHeight = `${next.maxHeight}px`;
+    };
     const track = (event: PointerEvent) => {
       latestPointer.current = { x: event.clientX, y: event.clientY };
       // 退场中不再跟随：否则淡出的那一帧还在追光标，看起来像在"逃跑"。
       if (!displayRef.current || closingRef.current || moveFrame.current) return;
       moveFrame.current = window.requestAnimationFrame(() => {
         moveFrame.current = 0;
-        if (latestPointer.current) setAnchor(latestPointer.current);
+        paintPlacement();
       });
     };
     window.addEventListener("pointermove", track, { passive: true });
@@ -200,7 +231,10 @@ export function CardHoverPreview({ source }: { source: CardHoverPreviewSource | 
   const placement = useMemo(
     () =>
       computeHoverPreviewPlacement({
-        anchor: anchor ?? { x: viewport.width / 2, y: viewport.height / 2 },
+        // 用最新 pointer，而不是开场那一刻的 anchor：原图 onLoad 改 aspect
+        // 触发重渲染时，浮层不能"跳回"到开场位置。
+        anchor: latestPointer.current ??
+          anchor ?? { x: viewport.width / 2, y: viewport.height / 2 },
         viewport,
         aspect,
         hasCaption: Boolean(display?.title),
@@ -213,6 +247,9 @@ export function CardHoverPreview({ source }: { source: CardHoverPreviewSource | 
   const isVideo = display.mediaKind === "video";
   return createPortal(
     <figure
+      ref={(node) => {
+        figureRef.current = node;
+      }}
       className={closing ? "wc-card-hover-preview is-closing" : "wc-card-hover-preview"}
       aria-hidden="true"
       style={{

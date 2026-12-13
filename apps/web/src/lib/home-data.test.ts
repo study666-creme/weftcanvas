@@ -365,6 +365,32 @@ describe("worksFromWorkbenchJobs", () => {
     expect(works.map((item) => item.key)).toEqual(["m-keep"]);
   });
 
+  it("also honors artifact-id hidden keys and deleted-media tombstones", () => {
+    const artifact = (mediaId: string, id: string) => ({
+      kind: "image" as const,
+      id,
+      mediaId,
+      name: `${mediaId}.png`,
+      mimeType: "image/png",
+      size: 1,
+    });
+    const works = worksFromWorkbenchJobs(
+      [
+        job({
+          id: "done",
+          artifacts: [
+            artifact("m-keep", "artifact:done:0"),
+            artifact("m-hidden-id", "artifact:done:1"),
+            artifact("m-tomb", "artifact:done:2"),
+          ],
+        }),
+      ],
+      new Set(["done:artifact:done:1"]),
+      new Set(["m-tomb"]),
+    );
+    expect(works.map((item) => item.key)).toEqual(["m-keep"]);
+  });
+
   it("falls back on model id, empty prompt, and zero for unparsable dates", () => {
     const [only] = worksFromWorkbenchJobs([
       job({
@@ -411,6 +437,24 @@ describe("worksFromLibraryItems", () => {
         origin: { type: "library", assetId: "generated" },
       },
     ]);
+  });
+
+  it("drops library cards whose media was deleted", () => {
+    const item = (id: string, mediaId: string): LibraryItemLike => ({
+      id,
+      kind: "image",
+      name: id,
+      prompt: "",
+      media: media(mediaId),
+      source: "canvas",
+      createdAt: 7,
+      updatedAt: 9,
+    });
+    const works = worksFromLibraryItems(
+      [item("keep", "media-keep"), item("gone", "media-gone")],
+      new Set(["media-gone"]),
+    );
+    expect(works.map((work) => work.key)).toEqual(["media-keep"]);
   });
 });
 

@@ -18,13 +18,13 @@ test("known and unknown server media dimensions resize legacy image and video no
   await page.route("**/api/v1/auth/session", (route) =>
     route.fulfill({ json: { ok: true, data: null } }),
   );
-  await page.route("**/api/v1/media/portrait-server-media/content", (route) =>
+  await page.route("**/api/v1/media/portrait-server-media/content*", (route) =>
     route.fulfill({
       body: portraitSvg,
       contentType: "image/svg+xml",
     }),
   );
-  await page.route("**/api/v1/media/video-server-media/content", (route) =>
+  await page.route("**/api/v1/media/video-server-media/content*", (route) =>
     route.fulfill({
       body: portraitVideo,
       contentType: "video/webm",
@@ -121,10 +121,12 @@ test("known and unknown server media dimensions resize legacy image and video no
   );
 
   await skipOnboardingTour(page);
-  await page.goto("/");
+  await page.goto("/canvas");
   const imageNode = page.locator('.react-flow__node-weftcanvas[data-id="portrait-node"]');
   const videoNode = page.locator('.react-flow__node-weftcanvas[data-id="video-node"]');
   await expect(imageNode.locator("img")).toBeVisible();
+  // Passive videos are intentionally not fetched before the first interaction.
+  await videoNode.hover();
   await expect(videoNode.locator(".wc-video-playback")).toBeVisible();
 
   await expect
@@ -140,6 +142,8 @@ test("known and unknown server media dimensions resize legacy image and video no
 
   await page.reload();
   await expect(imageNode.locator("img")).toBeVisible();
+  // Passive videos are intentionally not fetched before the first interaction.
+  await videoNode.hover();
   await expect(videoNode.locator(".wc-video-playback")).toBeVisible();
   await expect
     .poll(() => savedMediaState(page))

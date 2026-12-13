@@ -1,0 +1,92 @@
+.wc-work-share {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  position: relative;
+  min-width: 0;
+}
+.wc-work-share button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.wc-work-share button:first-child {
+  flex: 1;
+}
+.wc-work-share button.wc-work-native {
+  flex: 0 0 34px;
+  width: 34px;
+  padding: 0;
+}
+.wc-work-share .wc-share-manual {
+  position: absolute;
+  z-index: 100;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: min(300px, 78vw);
+  border: 1px solid var(--wc-border-strong);
+  padding: 12px;
+  border-radius: 12px;
+  box-shadow: var(--wc-shadow-editor);
+  background: var(--wc-surface-raised);
+  color: var(--wc-text);
+  text-align: left;
+}
+.wc-share-manual label {
+  display: block;
+  font-size: 12px;
+}
+.wc-share-manual input {
+  width: 100%;
+  margin-top: 10px;
+  border: 1px solid var(--wc-border);
+  background: var(--wc-surface);
+  color: var(--wc-text);
+  border-radius: 6px;
+  padding: 6px;
+}
+.wc-work-share .wc-share-manual button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.wc-share-manual button svg {
+  width: 14px;
+  height: 14px;
+}
+.wc-original-fork .wc-share-manual {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+@media (max-width: 510px) {
+  .wc-original-fork .wc-share-manual {
+    right: -44px;
+    max-width: calc(100vw - 38px);
+  }
+}
+@media (max-width: 830px) {
+  .wc-share-compact {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .wc-original-fork .wc-work-share button {
+    padding: 0;
+    width: 34px;
+    flex: 0 0 34px;
+  }
+}

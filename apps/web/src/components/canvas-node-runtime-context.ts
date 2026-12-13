@@ -1,4 +1,6 @@
 import { createContext } from "react";
+import type { ThumbLodLevel } from "../lib/local-media-thumb";
+import { createLiveEdges } from "../lib/canvas-live-edges";
 
 export type CanvasNodeRuntimeContextValue = {
   overviewZoom: boolean;
@@ -6,11 +8,11 @@ export type CanvasNodeRuntimeContextValue = {
   multipleSelectionActive: boolean;
   projectId: string;
   cloudLinked: boolean;
-  /** 画布当前 zoom（保留 2 位小数）：节点按档位取多级缩略图，见 local-media-thumb。 */
-  canvasZoom: number;
+  mediaLod: ThumbLodLevel;
 };
 
 export type CanvasEdgeRuntimeContextValue = {
+  live?: ReturnType<typeof createLiveEdges>;
   endpointEnergyEdgeIds: ReadonlySet<string>;
   ambientEnergyEdgeIds: ReadonlySet<string>;
 };
@@ -21,7 +23,7 @@ export const CanvasNodeRuntimeContext = createContext<CanvasNodeRuntimeContextVa
   multipleSelectionActive: false,
   projectId: "",
   cloudLinked: false,
-  canvasZoom: 1,
+  mediaLod: 1,
 });
 
 export const CanvasEdgeRuntimeContext = createContext<CanvasEdgeRuntimeContextValue>({

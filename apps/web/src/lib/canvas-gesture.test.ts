@@ -9,10 +9,10 @@ function classList(names: string[]): ClassListLike {
 }
 
 describe("workspace gesture detection", () => {
-  it("reports moving for either pan gesture class", () => {
+  it("distinguishes active gestures from the pinned hand tool", () => {
     expect(classListIsMoving(classList([]))).toBe(false);
     expect(classListIsMoving(classList(["is-viewport-moving"]))).toBe(true);
-    expect(classListIsMoving(classList(["is-space-pan"]))).toBe(true);
+    expect(classListIsMoving(classList(["is-space-pan"]))).toBe(false);
     expect(classListIsMoving(classList(["is-viewport-moving", "is-space-pan"]))).toBe(true);
   });
 
@@ -32,11 +32,11 @@ describe("workspace gesture detection", () => {
  * 这条判定——否则补画会撞上手势，退化成原来的抢帧问题。
  */
 describe("gesture settle gating", () => {
-  it("stays pending while any gesture class remains", () => {
-    const stillPanning = classList(["is-space-pan"]);
+  it("settles when the gesture ends with the hand tool still active", () => {
+    const stillPanning = classList(["is-space-pan", "is-viewport-moving"]);
     expect(classListIsMoving(stillPanning)).toBe(true);
 
-    const settled = classList([]);
+    const settled = classList(["is-space-pan"]);
     expect(classListIsMoving(settled)).toBe(false);
   });
 });

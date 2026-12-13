@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { addCanvasNode } from "./canvas-ui.fixture";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/v1/auth/session", (route) =>
@@ -8,11 +9,11 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test("video models are grouped only by anonymous NewAPI route lines", async ({
+test("video models are grouped by public vendor and never expose private route details", async ({
   page,
 }, testInfo) => {
   const now = Date.now();
-  await page.route("**/api/v1/model-catalog", (route) =>
+  await page.route("**/api/v1/model-catalog*", (route) =>
     route.fulfill({
       json: {
         ok: true,
@@ -62,44 +63,42 @@ test("video models are grouped only by anonymous NewAPI route lines", async ({
   await page.addInitScript(() => localStorage.clear());
   await page.goto("/canvas");
 
-  await page
-    .getByRole("navigation", { name: "创建工具" })
-    .getByRole("button", { name: "添加视频节点" })
-    .click();
+  await addCanvasNode(page, "添加视频节点");
   const videoNode = page
     .locator('.react-flow__node-weftcanvas:has(.wc-node-wrap[data-node-kind="video"])')
     .last();
   await videoNode.locator(".wc-node-drag-strip").click();
   const settings = page.getByLabel("视频节点创作设置");
   await settings.hover();
-  await settings.getByLabel("模型").click();
+  const trigger = settings.getByRole("button", { name: "模型", exact: true });
+  await trigger.click();
 
   const listbox = page.getByRole("listbox", { name: "模型" });
   await expect(listbox).toBeVisible();
-  await expect(listbox.locator(".wc-canvas-select-group")).toHaveText(["线路一", "线路二"]);
-  await expect(listbox.getByRole("option").locator(".wc-canvas-select-label")).toHaveText([
-    "SD 2.0 Pro",
-    "Veo 3",
-    "Grok Imagine Video 1.5 Preview",
-    "可灵 2.6",
-  ]);
-  await expect(listbox).not.toContainText("内部渠道甲");
-  await expect(listbox).not.toContainText("内部渠道乙");
-  await expect(listbox).not.toContainText("private.example.com");
+  await expect(listbox.getByRole("tab")).toHaveCount(4);
+  for (const [vendor, model] of [
+    ["其他", "SD 2.0 Pro"],
+    ["Google", "Veo 3"],
+    ["可灵", "可灵 2.6"],
+    ["Grok", "Grok Imagine Video 1.5 Preview"],
+  ] as const) {
+    await listbox.getByRole("tab", { name: vendor, exact: true }).click();
+    await expect(listbox.getByRole("option").locator("strong")).toHaveText([model]);
+    await expect(listbox).not.toContainText(/内部渠道甲|内部渠道乙|private\.example\.com/);
+  }
   await page.screenshot({ path: testInfo.outputPath("video-route-lines.png") });
 
-  await listbox
-    .locator(".wc-canvas-select-label", { hasText: "Grok Imagine Video 1.5 Preview" })
-    .click();
-  await expect(settings.locator("[data-generation-model-select]")).toHaveValue("grok-1-5");
+  await listbox.getByRole("option").click();
+  await expect(trigger).toContainText("Grok Imagine Video 1.5 Preview");
   await expect(settings.locator(".wc-generation-quick-controls small")).toHaveText([
-    "画面比例",
+    "生成条数",
     "时长（秒）",
+    "画面比例",
     "分辨率",
   ]);
   await expect(
     settings.locator(".wc-generation-quick-controls .wc-canvas-select-label"),
-  ).toHaveText(["16:9", "5 秒", "720p"]);
+  ).toHaveText(["1 条", "5 秒", "16:9", "720p"]);
   const measureCompactLayout = () =>
     settings.locator(".wc-generation-compact-bar").evaluate((element) => {
       const bounds = element.getBoundingClientRect();

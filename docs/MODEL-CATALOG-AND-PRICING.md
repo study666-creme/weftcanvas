@@ -478,6 +478,25 @@ either in the upstream catalog or with an override
 (`{"models":{"nano-banana-pro-a":{"price":{"yuan":0.1}}}}`). The override value
 is the operator's own retail price, which may sit above the group standard.
 
+### Canvas retail prices for the three banana models (2026-11-21)
+
+The group standards above are the **upstream cost side**. The canvas sells its
+own retail price, and product decided the three visible banana models are:
+
+| public id         | canvas price | credits |
+| ----------------- | ------------ | ------- |
+| `nano-banana-pro` | ¥0.10        | 10      |
+| `nano-banana-2.1` | ¥0.10        | 10      |
+| `nano-banana-2`   | ¥0.08        | 8       |
+
+This is pinned in `apps/api/src/catalog/weftcanvas-catalog-overlay.ts`
+(`CANVAS_BANANA_PRICE_PINS`) by **exact public id**, never by prefix or regex:
+the other banana lines (`香蕉 · Lite`, `香蕉 · 2.5 Flash`, the `-a` stable
+variants) keep their own published price. The pin also drops the upstream
+resolution tiers, so 1K/2K/4K share one canvas price. Covered by
+`apps/api/src/catalog/banana-canvas-pricing.test.ts` (10 / 10 / 8 plus
+"other banana lines untouched").
+
 ## Price changes
 
 - New quotes use the newest validated pricing snapshot.

@@ -57,10 +57,10 @@ test("界面页签的每一组偏好都排成一行", async ({ page }) => {
     .toEqual([]);
   const visual = await groupRows(page);
   expect(visual.length).toBeGreaterThanOrEqual(6);
-  // 生成动效四张卡：断言它确实是一行四格，而不是"看起来没折行"。
+  // 生成动效五张卡：断言它确实是一行五格，而不是"看起来没折行"。
   expect(visual.find((group) => group.label === "生成动效")).toMatchObject({
     rows: 1,
-    buttons: 4,
+    buttons: 5,
   });
 
   await settings.getByRole("tab", { name: "交互" }).click();
@@ -70,6 +70,6 @@ test("界面页签的每一组偏好都排成一行", async ({ page }) => {
   const interaction = await groupRows(page);
   expect(interaction.find((group) => group.label === "连线形态")).toMatchObject({
     rows: 1,
-    buttons: 5,
+    buttons: 6,
   });
 });

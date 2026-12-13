@@ -329,9 +329,9 @@
 .wc-ui-settings .wc-appearance-segmented:not(.wc-appearance-segmented--swatches) {
   display: grid;
   min-width: 0;
-  grid-template-columns: repeat(4, minmax(54px, 1fr));
-  grid-auto-columns: auto;
-  grid-auto-flow: row;
+  grid-template-columns: none;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   gap: 3px;
   padding: 3px;
   overflow: visible;
@@ -344,29 +344,10 @@
   justify-content: start;
 }
 
-.wc-ui-settings .wc-appearance-segmented.wc-appearance-segmented--ratios {
-  grid-template-columns: repeat(5, minmax(46px, 1fr));
-}
-
-/* 节点 6 档（疏朗/无界/经典/纯黑/巨幕/敛锋）；连线仍是 5 档。列数必须跟着
-   选项数走，否则多出来的一档会掉到第二行（e2e/appearance-panel-rows.spec.ts 钉住）。 */
-.wc-ui-settings .wc-appearance-segmented.wc-appearance-segmented--nodes {
-  grid-template-columns: repeat(6, minmax(44px, 1fr));
-}
-
-.wc-ui-settings .wc-appearance-segmented.wc-appearance-segmented--edges {
-  grid-template-columns: repeat(5, minmax(48px, 1fr));
-}
-
-.wc-ui-settings .wc-appearance-segmented.wc-appearance-segmented--full {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
-/* 生成动效是四张预览卡，整行平铺：三列会把第四张挤成孤零零的半行。 */
+/* Registered packs add buttons dynamically. Keep each row evenly filled. */
 .wc-ui-settings .wc-appearance-segmented--previews,
 .wc-ui-settings .wc-appearance-segmented--previews:not(.wc-appearance-segmented--swatches) {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -375,7 +356,7 @@
 .wc-ui-settings .wc-appearance-segmented > button:not(.wc-generation-effect-choice) {
   min-width: 0;
   height: 30px;
-  padding: 0 7px;
+  padding: 0 2px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -960,4 +941,64 @@
 .wc-plugin-settings-row[data-status="disabled"],
 .wc-plugin-settings-row[data-status="uninstalled"] {
   opacity: 0.72;
+}
+
+/* A single moving inset, sized from the actual registered option count. */
+.wc-ui-settings.wc-appearance-panel .wc-appearance-segmented[data-sliding] {
+  position: relative;
+  isolation: isolate;
+  border-radius: 10px;
+}
+.wc-appearance-segmented[data-sliding]::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 3px) / var(--wc-segments) - 3px);
+  transform: translateX(calc(var(--wc-active-segment) * (100% + 3px)));
+  border-radius: 7px;
+  background: var(--wc-surface-raised);
+  box-shadow:
+    0 1px 3px #0307141c,
+    inset 0 0 0 1px color-mix(in srgb, var(--wc-brand) 16%, transparent);
+}
+.wc-ui-settings .wc-appearance-segmented[data-sliding] > button {
+  position: relative;
+  border-radius: 7px;
+  color: var(--wc-text-secondary);
+}
+.wc-ui-settings .wc-appearance-segmented[data-sliding] > button.is-active {
+  color: var(--wc-brand);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 660;
+}
+.wc-palette-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  vertical-align: -0.5px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #8a90a533;
+}
+@media (max-width: 410px) {
+  .wc-palette-dot {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-wc-motion="lite"]) .wc-appearance-segmented[data-sliding]::before {
+    transition: transform 190ms var(--wc-transition-ease);
+  }
+  :root:not([data-wc-motion="lite"]) .wc-ui-settings.is-open .wc-ui-settings-panel:not([hidden]) {
+    animation: wc-panel-swap 150ms var(--wc-transition-ease);
+  }
+}
+@keyframes wc-panel-swap {
+  from {
+    opacity: 0.4;
+    transform: translateY(4px);
+  }
 }

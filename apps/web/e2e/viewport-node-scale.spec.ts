@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { addCanvasNode } from "./canvas-ui.fixture";
 
 const PIXEL = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -203,8 +204,7 @@ test("a fresh project and an explicit New Project start at the neutral 70% viewp
   expect(viewport.x).toBeCloseTo(720, 0);
   expect(viewport.y).toBeCloseTo(450, 0);
 
-  const creation = page.getByRole("navigation", { name: "创建工具" });
-  await creation.getByRole("button", { name: "添加文本节点" }).click();
+  await addCanvasNode(page, "添加文本节点");
   await expect(page.locator('[data-save-state="saved"]')).toBeVisible();
 
   await page.getByLabel("项目菜单").click();
@@ -227,10 +227,7 @@ test("a newly created image node at default zoom is centered, moderate, and expo
   await cleanBrowser(page);
   await openCanvas(page);
 
-  await page
-    .getByRole("navigation", { name: "创建工具" })
-    .getByRole("button", { name: "添加图片节点" })
-    .click();
+  await addCanvasNode(page, "添加图片节点");
   await expect(page.locator(".react-flow__node-weftcanvas")).toHaveCount(1);
   const node = page.locator(".react-flow__node-weftcanvas");
   await expect(node).toHaveClass(/selected/);
@@ -303,10 +300,9 @@ test("nodes created and local media uploaded at ten percent zoom keep normal int
   await cleanBrowser(page);
   await openCanvas(page);
   const nodes = page.locator(".react-flow__node-weftcanvas");
-  const creation = page.getByRole("navigation", { name: "创建工具" });
 
   await setZoom(page, 10);
-  await creation.getByRole("button", { name: "添加图片节点" }).click();
+  await addCanvasNode(page, "添加图片节点");
   await expect(nodes).toHaveCount(1);
   await page.waitForTimeout(320);
   const overviewBox = await nodes.first().boundingBox();
@@ -314,7 +310,7 @@ test("nodes created and local media uploaded at ten percent zoom keep normal int
   expect(overviewBox!.width).toBeGreaterThanOrEqual(30);
   expect(overviewBox!.width).toBeLessThan(60);
 
-  await creation.getByRole("button", { name: "添加图片节点" }).click();
+  await addCanvasNode(page, "添加图片节点");
   await expect(nodes).toHaveCount(2);
   const uploaded = nodes.nth(1);
   await uploaded
@@ -347,10 +343,7 @@ test("zooming 10->25->70->100->240->70 keeps geometry aligned and never mutates 
   await cleanBrowser(page);
   await openCanvas(page);
 
-  await page
-    .getByRole("navigation", { name: "创建工具" })
-    .getByRole("button", { name: "添加图片节点" })
-    .click();
+  await addCanvasNode(page, "添加图片节点");
   await expect(page.locator(".react-flow__node-weftcanvas")).toHaveCount(1);
   const node = page.locator(".react-flow__node-weftcanvas");
   await expect(page.locator('[data-save-state="saved"]')).toBeVisible();
@@ -403,10 +396,7 @@ test("reloading restores an explicitly saved viewport and never resets an existi
   await cleanBrowser(page);
   await openCanvas(page);
 
-  await page
-    .getByRole("navigation", { name: "创建工具" })
-    .getByRole("button", { name: "添加文本节点" })
-    .click();
+  await addCanvasNode(page, "添加文本节点");
   await expect(page.locator(".react-flow__node-weftcanvas")).toHaveCount(1);
 
   await setZoom(page, 120);
@@ -485,10 +475,7 @@ test("light mode keeps the same node frame, surface, and port geometry at defaul
   });
   await openCanvas(page);
 
-  await page
-    .getByRole("navigation", { name: "创建工具" })
-    .getByRole("button", { name: "添加图片节点" })
-    .click();
+  await addCanvasNode(page, "添加图片节点");
   await expect(page.locator(".react-flow__node-weftcanvas")).toHaveCount(1);
   const node = page.locator(".react-flow__node-weftcanvas");
   await page.waitForTimeout(320);

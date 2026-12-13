@@ -1,0 +1,315 @@
+/* Keep the UI's interaction geometry independent of canvas zoom. These styles
+ * never animate the viewport, nodes, or motion of a pointer. */
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"]) .wc-workspace {
+  --wc-chrome-surface: var(--wc-surface-raised);
+  --wc-chrome-surface-muted: var(--wc-surface);
+  --wc-chrome-inset: var(--wc-surface-muted);
+  --wc-chrome-border: var(--wc-border);
+  --wc-chrome-hairline: var(--wc-border);
+  --wc-chrome-shadow: var(--wc-shadow-float);
+}
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-flow-shell[data-canvas-background="zoom-dots"],
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-flow-shell[data-canvas-background="zoom-dots"]
+  > .react-flow,
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"]) .wc-canvas-zoom-dot-grid {
+  background-color: var(--wc-background-canvas);
+}
+/* A single grid lives in canvas space. A second, screen-space line texture
+ * interferes with it at fractional zoom and appears to slip when panning. */
+.wc-flow-shell[data-canvas-background="layered-grid"]::before,
+.wc-flow-shell[data-canvas-background="layered-grid"] > .react-flow::before {
+  display: none;
+}
+.wc-flow-shell[data-canvas-background="layered-grid"],
+.wc-flow-shell[data-canvas-background="layered-grid"] > .react-flow {
+  background: var(--wc-background-canvas);
+  box-shadow: none;
+}
+@property --wc-canvas-zoom {
+  syntax: "<number>";
+  initial-value: 1;
+  inherits: false;
+}
+.wc-registration-grid {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: calc(100% + 310px); /* one 128-unit tile at maximum zoom */
+  height: calc(100% + 310px);
+  pointer-events: none;
+  color: var(--wc-text-secondary);
+}
+.wc-registration-grid .lines {
+  stroke: currentColor;
+  opacity: calc(0.04 * var(--grid-detail));
+}
+.wc-registration-grid .dots {
+  fill: currentColor;
+  opacity: calc(0.165 * var(--grid-detail));
+}
+.wc-registration-grid .dots circle {
+  r: var(--grid-radius);
+}
+.wc-grid-registration {
+  stroke: currentColor;
+  stroke-linecap: round;
+  opacity: 0.23;
+}
+.wc-workspace.is-viewport-moving :is(.wc-registration-grid, .wc-canvas-zoom-dot-grid) {
+  will-change: transform;
+}
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"])[data-node-style="facet"] {
+  --wc-facet-node-line: var(--wc-border);
+  --wc-facet-node-line-hover: var(--wc-border-strong);
+  --wc-facet-node-line-strong: var(--wc-selection);
+  --wc-facet-surface-shadow: 0 2px 5px rgb(18 24 64 / 5%), 0 12px 28px -14px rgb(18 24 64 / 15%);
+  --wc-facet-surface-shadow-hover:
+    0 2px 5px rgb(18 24 64 / 7%), 0 12px 28px -10px rgb(18 24 64 / 19%);
+}
+:root[data-node-style="facet"] .wc-node-wrap .wc-node-type-label {
+  top: -26px;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 550;
+}
+:root[data-node-style="facet"] .wc-node-wrap .wc-node-type-label svg {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  color: currentColor;
+}
+:root[data-node-style="facet"] .react-flow__node.selected .wc-node-type-label svg {
+  color: var(--wc-selection);
+}
+:root:is(
+    [data-color-scheme="graphite"],
+    [data-color-scheme="iris"]
+  )[data-theme="dark"][data-node-style="facet"] {
+  --wc-facet-surface-shadow: 0 6px 18px -8px #02030855;
+  --wc-facet-surface-shadow-hover: 0 9px 28px -8px #02030888;
+}
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-workspace
+  .wc-media-empty--passive,
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-workspace
+  .wc-media-empty--passive:hover {
+  background: var(--wc-surface-raised);
+}
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-media-empty--passive:not(.wc-media-empty--error)
+  svg {
+  width: 42px;
+  height: 42px;
+  padding: 10px;
+  color: var(--wc-text-secondary);
+  background: var(--wc-surface-strong);
+  border-radius: 11px;
+}
+.wc-media-empty .wc-media-prompt-preview {
+  display: -webkit-box;
+  margin: 2px 0 0;
+  padding: 0 22px;
+  max-width: 100%;
+  text-align: center;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--wc-text-secondary);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.wc-workspace.is-overview-zoom .wc-media-prompt-preview {
+  display: none;
+}
+
+/* The default toolbar family and the composer share a single elevation. */
+:root[data-chrome-style="airy"]:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-workspace
+  :is(
+    .wc-project-console,
+    .wc-topbar-actions,
+    .wc-zoom-control,
+    .wc-create-rail,
+    .wc-edit-dock,
+    .wc-node-action-toolbar,
+    .wc-selection-toolbar
+  ) {
+  border-color: var(--wc-border);
+  border-radius: 15px;
+  background: var(--wc-surface-raised);
+  box-shadow: var(--wc-shadow-float);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root[data-chrome-style="airy"]:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-workspace
+  :is(
+    .wc-create-rail,
+    .wc-zoom-control,
+    .wc-edit-dock,
+    .wc-node-action-toolbar,
+    .wc-topbar-actions,
+    .wc-project-console
+  )
+  button:not(.wc-resource-trigger, .wc-account-chip, .wc-edit-dock-main) {
+  border-radius: 10px;
+}
+:root[data-chrome-style="airy"]:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-workspace
+  :is(
+    .wc-create-rail,
+    .wc-zoom-control,
+    .wc-edit-dock,
+    .wc-node-action-toolbar,
+    .wc-topbar-actions,
+    .wc-project-console
+  )
+  button:not(.wc-create-rail-plus, .is-danger, .wc-resource-trigger, .wc-resource-toggle):hover:not(
+    :disabled
+  ) {
+  color: var(--wc-text);
+  background-color: var(--wc-surface-muted);
+  border-color: transparent;
+  box-shadow: none;
+}
+:root[data-chrome-style="airy"]:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-workspace
+  .wc-create-rail-plus {
+  background: var(--wc-action);
+  color: var(--wc-on-action);
+  box-shadow: 0 2px 6px var(--wc-focus-ring);
+  border-color: transparent;
+}
+:root[data-chrome-style="airy"]:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-workspace
+  .wc-create-rail-plus:hover {
+  background: var(--wc-action-hover);
+}
+:root[data-chrome-style="airy"]:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  :is(
+    .wc-create-rail-popover,
+    .wc-context-menu,
+    .wc-connection-create-menu,
+    .wc-appearance-toolbar
+  ) {
+  background: var(--wc-surface-raised);
+  border-radius: 16px;
+  border-color: var(--wc-border);
+  box-shadow: var(--wc-shadow-editor);
+}
+:root[data-chrome-style="airy"]:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  :is(.wc-node-prompt-composer, .wc-node-configuration-composer) {
+  border-radius: 19px;
+  background: var(--wc-surface-raised);
+  border: 1px solid var(--wc-border);
+  box-shadow: var(--wc-shadow-editor);
+}
+:root[data-chrome-style="airy"]:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-node-prompt-composer:focus-within {
+  border-color: color-mix(in srgb, var(--wc-selection) 52%, var(--wc-border));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--wc-brand) 9%, transparent),
+    var(--wc-shadow-editor);
+}
+:root[data-chrome-style="airy"]:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-generation-panel.wc-generation-panel--embedded {
+  border-radius: 0 0 18px 18px;
+  border-width: 1px 0 0;
+  border-top-color: var(--wc-border);
+  background: var(--wc-surface-raised);
+  box-shadow: none;
+}
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"]) .wc-node-prompt-editor {
+  font-size: 15px;
+  line-height: 1.65;
+}
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-node-prompt-editor::placeholder {
+  color: var(--wc-text-tertiary);
+}
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-generation-submit:not(:disabled) {
+  background: var(--wc-action);
+  color: var(--wc-on-action);
+  border-color: transparent;
+}
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-generation-submit:not(:disabled):hover {
+  background: var(--wc-action-hover);
+}
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"])
+  .wc-workspace
+  :where([data-edge-path-style="taut"], [data-edge-path-style="gravity"])
+  > .react-flow__edge-path {
+  stroke: color-mix(in srgb, var(--wc-text-secondary) 56%, var(--wc-border));
+  stroke-width: 1.7;
+}
+:root:is([data-color-scheme="graphite"], [data-color-scheme="iris"]):is(
+    [data-edge-path-style="taut"],
+    [data-edge-path-style="gravity"]
+  )
+  .wc-workspace
+  .react-flow__edge:is(.selected, :hover)
+  .react-flow__edge-path {
+  stroke: var(--wc-brand);
+}
+.wc-workspace
+  .wc-edge-renderer:is(
+    [data-edge-path-style="gravity"],
+    [data-edge-path-style="taut"]
+  )[data-edge-energy-active="true"]
+  > .react-flow__edge-path {
+  stroke: var(--wc-selection);
+  stroke-width: 2;
+}
+
+.wc-node-video-player:not(.is-ready) {
+  background:
+    radial-gradient(ellipse at 48% -60%, #585986, transparent 72%),
+    linear-gradient(140deg, #212338, #10101a);
+}
+.wc-node-video-player:not(.is-ready) > video {
+  visibility: hidden;
+}
+.wc-node-video-player > .wc-cached-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.wc-node-video-player .wc-video-poster--lazy {
+  opacity: 1;
+  background: #0e11246b;
+  box-shadow: 0 3px 16px #0002;
+}
+.wc-node-video-player .wc-video-poster--lazy svg {
+  width: 19px;
+  height: 19px;
+  fill: currentColor;
+  margin-left: 2px;
+}
+.wc-video-duration {
+  position: absolute;
+  bottom: 10px;
+  right: 11px;
+  z-index: 4;
+  border-radius: 6px;
+  padding: 3px 7px;
+  background: #0709179c;
+  color: white;
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.wc-node-video-player.is-ready:is(:hover, :focus-within) .wc-video-duration {
+  opacity: 0;
+}

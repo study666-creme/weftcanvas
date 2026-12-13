@@ -89,9 +89,6 @@ export function useNodeOverlayPosition(
     const overlay = overlayRef.current;
     const nodeRect = readNodeRect();
     if (!overlay || !nodeRect) return;
-    const firstPosition = overlay.dataset.positioned !== "true";
-    if (firstPosition) overlay.style.setProperty("transition", "none");
-
     const isConfig = overlay.classList.contains("wc-node-config-shell");
     const isGenerationPrompt = overlay.classList.contains("wc-node-prompt-shell--generation");
     const maxWidth = isConfig
@@ -127,9 +124,15 @@ export function useNodeOverlayPosition(
       }
     }
 
-    // 节点仅移动时，面板宽度并不变化；复用上次测量可避免每帧在写样式后强制同步布局。
-    const measuredWidth =
-      measuredOverlayWidthRef.current ?? (overlay.getBoundingClientRect().width || overlayWidth);
+    const viewportMaxHeight = Math.max(160, window.innerHeight - VIEWPORT_MARGIN * 2);
+    const maxHeightValue = `${Math.floor(viewportMaxHeight)}px`;
+    if (overlay.style.getPropertyValue("--wc-node-overlay-max-height") !== maxHeightValue) {
+      overlay.style.setProperty("--wc-node-overlay-max-height", maxHeightValue);
+    }
+    // Write size first, then measure once. Position is a non-inherited
+    // transform: CSS variables here used to invalidate every editor control.
+    const box = overlay.getBoundingClientRect();
+    const measuredWidth = box.width || overlayWidth;
     measuredOverlayWidthRef.current = measuredWidth;
     const left = fitOverlayHorizontalPosition({
       preferredLeft: nodeRect.left + (nodeRect.width - measuredWidth) / 2,
@@ -137,39 +140,24 @@ export function useNodeOverlayPosition(
       minLeft: horizontalBounds.left,
       maxRight: horizontalBounds.right,
     });
-    const viewportMaxHeight = Math.max(160, window.innerHeight - VIEWPORT_MARGIN * 2);
-    const maxHeightValue = `${Math.floor(viewportMaxHeight)}px`;
-    if (overlay.style.getPropertyValue("--wc-node-overlay-max-height") !== maxHeightValue) {
-      overlay.style.setProperty("--wc-node-overlay-max-height", maxHeightValue);
-    }
     const vertical = isGenerationPrompt
       ? fitGenerationOverlayVerticalPosition({
           nodeBottom: nodeRect.bottom,
           nodeTop: nodeRect.top,
           viewportHeight: window.innerHeight,
-          overlayHeight: measuredOverlayExtent(overlay),
+          overlayHeight: measuredOverlayExtent(overlay, box),
           // 翻到上方时给趴在她上沿的伙伴留身位，见 LEDGE_PERCH_ROOM。
           topReserve: LEDGE_PERCH_ROOM,
         })
       : fitOverlayVerticalPosition({ nodeBottom: nodeRect.bottom });
     lastPlacementRef.current = vertical.placement;
-    lastOverlayHeightRef.current = overlay.getBoundingClientRect().height || null;
+    lastOverlayHeightRef.current = box.height || null;
     onPlacementRef.current?.(vertical.placement);
 
-    const leftValue = `${Math.round(left)}px`;
-    const topValue = `${vertical.top}px`;
-    if (overlay.style.getPropertyValue("--wc-node-overlay-x") !== leftValue) {
-      overlay.style.setProperty("--wc-node-overlay-x", leftValue);
-    }
-    if (overlay.style.getPropertyValue("--wc-node-overlay-y") !== topValue) {
-      overlay.style.setProperty("--wc-node-overlay-y", topValue);
-    }
+    overlay.style.transform = `translate3d(${left}px, ${vertical.top}px, 0)`;
     if (overlay.dataset.placement !== vertical.placement)
       overlay.dataset.placement = vertical.placement;
-    overlay.dataset.positioned = "true";
-    if (firstPosition) {
-      window.requestAnimationFrame(() => overlay.style.removeProperty("transition"));
-    }
+    if (overlay.dataset.positioned !== "true") overlay.dataset.positioned = "true";
   }, [overlayRef, readNodeRect]);
 
   // 手势期间复用上次测量，用纯 transform 数学跟随节点，不读任何同步布局。
@@ -206,12 +194,7 @@ export function useNodeOverlayPosition(
             Math.max(VIEWPORT_MARGIN + LEDGE_PERCH_ROOM, nodeTop - overlayHeight - NODE_GAP),
           )}px`
         : `${Math.round(nodeBottom + NODE_GAP)}px`;
-    if (overlay.style.getPropertyValue("--wc-node-overlay-x") !== leftValue) {
-      overlay.style.setProperty("--wc-node-overlay-x", leftValue);
-    }
-    if (overlay.style.getPropertyValue("--wc-node-overlay-y") !== topValue) {
-      overlay.style.setProperty("--wc-node-overlay-y", topValue);
-    }
+    overlay.style.transform = `translate3d(${leftValue}, ${topValue}, 0)`;
   }, [flowStore, overlayRef]);
 
   useLayoutEffect(() => {
@@ -229,13 +212,6 @@ export function useNodeOverlayPosition(
     const cancelFrame = () => {
       if (frame !== 0) window.cancelAnimationFrame(frame);
       frame = 0;
-    };
-    const scheduleFollow = () => {
-      cancelFrame();
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        followTransform();
-      });
     };
     const scheduleFullMeasure = () => {
       cancelFrame();
@@ -258,7 +234,7 @@ export function useNodeOverlayPosition(
     scheduleLayout();
     const unsubscribe = flowStore.subscribe((state, previous) => {
       if (state.transform !== previous.transform) {
-        scheduleFollow();
+        followTransform();
         window.clearTimeout(settleTimer);
         settleTimer = window.setTimeout(scheduleFullMeasure, OVERLAY_FULL_MEASURE_SETTLE_MS);
       }
@@ -346,13 +322,11 @@ export function fitGenerationOverlayVerticalPosition({
   return { top: Math.round(aboveTop), placement: "above" as const };
 }
 
-function measuredOverlayExtent(overlay: HTMLElement) {
-  const overlayHeight = overlay.getBoundingClientRect().height || 0;
+function measuredOverlayExtent(overlay: HTMLElement, box: DOMRect) {
   const status = overlay.querySelector<HTMLElement>(".wc-generation-compact-status");
-  if (!status) return overlayHeight;
-  const statusBottom = status.getBoundingClientRect().bottom;
-  const overlayTop = overlay.getBoundingClientRect().top;
-  return Math.max(overlayHeight, statusBottom - overlayTop);
+  return status
+    ? Math.max(box.height, status.getBoundingClientRect().bottom - box.top)
+    : box.height;
 }
 
 function clamp(value: number, min: number, max: number) {

@@ -1,6 +1,6 @@
 import type { PublicGenerationJob } from "@weftcanvas/contracts";
 
-import type { HostedGenerationResult } from "./hosted-result.js";
+import type { HostedGenerationResult, HostedMediaVariant } from "./hosted-result.js";
 
 /**
  * 生成 API 的结构类型（从 app.ts 抽出，纯搬移）：既服务原生 durable 任务
@@ -29,6 +29,7 @@ export type GenerationApi = {
     key: string,
     token?: string,
   ): Promise<PublicGenerationJob | HostedGenerationResult<PublicGenerationJob> | null>;
+  resolveArchivedMediaId?(ownerId: string, mediaId: string): Promise<string | null>;
   openMedia?(
     ownerId: string,
     mediaId: string,
@@ -36,6 +37,7 @@ export type GenerationApi = {
     range?: string,
     projectId?: string,
     signal?: AbortSignal,
+    variant?: HostedMediaVariant,
   ): Promise<HostedGenerationResult<Response>>;
   createReferenceUpload?(
     ownerId: string,

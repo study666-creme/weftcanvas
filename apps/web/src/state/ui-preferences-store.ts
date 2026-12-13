@@ -38,11 +38,12 @@ export type CompanionStyle = "whale" | "bear" | "robot";
 export type CursorStyle = StyleOptionId;
 /**
  * 配色方案，与节点/界面样式、深浅主题三者正交。
- * `graphite`（石墨）是现有的灰调版本，偏商业；`ink`（墨黑）把底色压到近纯黑——
+ * `graphite`（石墨）为克制灰阶；`iris`（鸢尾）保留蓝紫；`orbit`（月岩）为冰蓝；
+ * `ink`（墨黑）把底色压到近纯黑——
  * 节点靠 1px 描边分层、浮层靠内嵌高光与深影（原「纯黑」档已并入这里）；
  * `clay`（素陶）是暖炭 + 陶土铜的材质路线；`soda`（糖彩）是多巴胺路线。
  */
-export type ColorScheme = "graphite" | "ink" | "clay" | "soda";
+export type ColorScheme = "graphite" | "iris" | "ink" | "clay" | "soda" | "orbit";
 
 /**
  * 伙伴可以趴上去的面板。键名是稳定的业务名，组件里再映射成选择器——
@@ -160,6 +161,7 @@ type UiPreferencesState = {
    */
   localMediaOnly: boolean;
   lastMediaGeneration: Partial<Record<ModelModality, LastMediaGenerationSettings>>;
+  setCanvasAppearance: (appearance: CanvasAppearance) => void;
   setNodePortStyle: (style: NodePortStyle) => void;
   setColorScheme: (scheme: ColorScheme) => void;
   setChromeVisualStyle: (style: CanvasVisualStyle) => void;
@@ -193,10 +195,37 @@ type StoredUiPreferences = {
   lastMediaGeneration: Partial<Record<ModelModality, LastMediaGenerationSettings>>;
 };
 
+/** An atomic preset, not a new mode. Every slot remains independently editable. */
+export const ORBIT_APPEARANCE = {
+  colorScheme: "orbit",
+  canvasVisualStyle: "orbit",
+  chromeVisualStyle: "orbit",
+  canvasBackgroundStyle: "orbit",
+  generationEffectStyle: "orbit",
+  edgePathStyle: "orbit",
+  edgeFlowStyle: "orbit",
+  cursorStyle: "orbit",
+  nodePortStyle: "orbit",
+} as const;
+export type CanvasAppearance = Pick<StoredUiPreferences, keyof typeof ORBIT_APPEARANCE>;
+
+export const DEFAULT_APPEARANCE: CanvasAppearance = {
+  colorScheme: "graphite",
+  canvasVisualStyle: "facet",
+  chromeVisualStyle: "airy",
+  canvasBackgroundStyle: "layered-grid",
+  generationEffectStyle: "beam",
+  edgePathStyle: "taut",
+  edgeFlowStyle: "stream",
+  cursorStyle: "classic",
+  nodePortStyle: "classic",
+};
+
 const initialPreferences = readUiPreferences();
 
 export const useUiPreferencesStore = create<UiPreferencesState>((set) => ({
   ...initialPreferences,
+  setCanvasAppearance: (appearance) => set((state) => persistPreferences(state, appearance)),
   setNodePortStyle: (nodePortStyle) => set((state) => persistPreferences(state, { nodePortStyle })),
   setColorScheme: (colorScheme) => set((state) => persistPreferences(state, { colorScheme })),
   setChromeVisualStyle: (chromeVisualStyle) =>
@@ -262,9 +291,11 @@ function readUiPreferences(): StoredUiPreferences {
       colorScheme:
         stored?.colorScheme === "onyx"
           ? "ink"
-          : stored?.colorScheme === "ink" ||
+          : stored?.colorScheme === "iris" ||
+              stored?.colorScheme === "ink" ||
               stored?.colorScheme === "clay" ||
-              stored?.colorScheme === "soda"
+              stored?.colorScheme === "soda" ||
+              stored?.colorScheme === "orbit"
             ? stored.colorScheme
             : "graphite",
       canvasVisualStyle,
@@ -305,16 +336,8 @@ function readUiPreferences(): StoredUiPreferences {
     };
   } catch {
     return {
-      nodePortStyle: "classic",
-      colorScheme: "graphite",
-      chromeVisualStyle: "airy",
-      canvasVisualStyle: "facet",
-      canvasBackgroundStyle: "layered-grid",
-      generationEffectStyle: "beam",
-      edgePathStyle: "taut",
-      edgeFlowStyle: "stream",
+      ...DEFAULT_APPEARANCE,
       companionStyle: "whale",
-      cursorStyle: "classic",
       defaultNodeAspectRatio: "16:9",
       localMediaOnly: false,
       lastMediaGeneration: {},

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { runMigrations } from "../database/migrate.js";
 import { PostgresMediaMetadataStore } from "./postgres-store.js";
+import { PostgresShowcaseStore } from "./showcase-store.js";
 import type { MediaRecord } from "./types.js";
 
 const databaseUrl = process.env.CANVAS_TEST_DATABASE_URL;
@@ -31,6 +32,125 @@ describe.skipIf(!databaseUrl)("PostgreSQL media metadata store", { timeout: 120_
 
   afterAll(async () => {
     await pool?.end();
+  });
+
+  it("keeps film and workflow visibility independent, and revokes both with the source", async () => {
+    const posts = new PostgresShowcaseStore(pool);
+    const record: MediaRecord = {
+      ...pendingMedia(),
+      name: "original.mp4",
+      declaredMimeType: "video/mp4",
+      kind: "video",
+    };
+    await store.create(record);
+    const publication = {
+      ownerId: USER_ID,
+      mediaId: record.id,
+      title: "黄昏",
+      author: "夏",
+      hasPoster: true,
+      workflow: null,
+    };
+    expect(await posts.publish(publication)).toBeNull();
+    const claimed = await store.claimUpload(record.id, USER_ID, 0, "2026-07-15T18:00:01.000Z");
+    await store.markReady(
+      {
+        ...claimed!,
+        detectedMimeType: "video/mp4",
+        width: 1280,
+        height: 720,
+        durationMs: 5000,
+        sha256: "f".repeat(64),
+        size: 1024,
+        status: "ready",
+        revision: 2,
+        updatedAt: "2026-07-15T18:00:02.000Z",
+        readyAt: "2026-07-15T18:00:02.000Z",
+      },
+      1,
+    );
+    const outsider = randomUUID();
+    expect(await posts.publish({ ...publication, ownerId: outsider })).toBeNull();
+    const film = (await posts.publish(publication))!;
+    expect(film).toMatchObject({
+      title: "黄昏",
+      hasWorkflow: false,
+      hasPoster: true,
+      durationMs: 5000,
+    });
+    expect(await posts.lookup(film.id)).toEqual({
+      mediaId: record.id,
+      hasPoster: true,
+      size: 1024,
+    });
+    const page = { limit: 10, offset: 0, workflow: true };
+    expect((await posts.list(page)).posts).toHaveLength(0);
+    const update = await posts.publish({
+      ...publication,
+      title: "暮色",
+      hasPoster: false,
+      workflow: {
+        version: 1,
+        result: "n1",
+        nodes: [{ id: "n1", kind: "video", prompt: "天空逐渐变暗", settings: { duration: "5" } }],
+        edges: [],
+      },
+    });
+    expect(update).toMatchObject({
+      id: film.id,
+      title: "暮色",
+      hasWorkflow: true,
+      hasPoster: true,
+    });
+    expect(await posts.list(page)).toEqual({ posts: [update], nextOffset: null });
+    expect((await posts.list({ ...page, ownerId: outsider })).posts).toHaveLength(0);
+    expect(await posts.remove(outsider, film.id, false)).toBe(false);
+    expect(await posts.remove(outsider, film.id, true)).toBe(false);
+    expect((await posts.read(film.id))?.workflow?.nodes[0]?.prompt).toBe("天空逐渐变暗");
+    expect(await posts.remove(USER_ID, film.id, true)).toBe(true);
+    expect(await posts.read(film.id)).toMatchObject({ workflow: null, hasWorkflow: false });
+    expect(await posts.remove(USER_ID, film.id, false)).toBe(true);
+    expect(await posts.lookup(film.id)).toBeNull();
+    const replacement = await posts.publish(publication);
+    expect(replacement?.id).not.toBe(film.id);
+    // The project synchronizer can create another record for the same bytes.
+    // Re-publishing that copy must keep one link and bind the latest source.
+    const id = randomUUID();
+    const copy: MediaRecord = {
+      ...pendingMedia(),
+      id,
+      idempotencyKey: "copy:" + id,
+      objectKey: "media/aa/" + id,
+      name: "copy.mp4",
+      declaredMimeType: "video/mp4",
+      kind: "video",
+    };
+    await store.create(copy);
+    const copyClaim = await store.claimUpload(copy.id, USER_ID, 0, "2026-07-15T18:00:01.000Z");
+    await store.markReady(
+      {
+        ...copyClaim!,
+        detectedMimeType: "video/mp4",
+        width: 1280,
+        height: 720,
+        durationMs: 5000,
+        sha256: "f".repeat(64),
+        size: 1024,
+        status: "ready",
+        revision: 2,
+        updatedAt: "2026-07-15T18:00:02.000Z",
+        readyAt: "2026-07-15T18:00:02.000Z",
+      },
+      1,
+    );
+    const reused = await posts.publish({ ...publication, mediaId: copy.id, hasPoster: false });
+    expect(reused).toMatchObject({ id: replacement!.id, hasPoster: false });
+    expect((await posts.list({ ...page, workflow: false })).posts).toHaveLength(1);
+    await store.deleteOwned(record.id, USER_ID);
+    expect((await posts.lookup(replacement!.id))?.mediaId).toBe(copy.id);
+    await store.deleteOwned(copy.id, USER_ID);
+    expect(await posts.lookup(replacement!.id)).toBeNull();
+    expect(await posts.read(replacement!.id)).toBeNull();
   });
 
   it("persists idempotent upload intent and a revisioned ready transition", async () => {

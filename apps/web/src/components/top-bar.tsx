@@ -1,4 +1,14 @@
-import { Boxes, Clock4, Coins, Keyboard, Menu, Moon, PanelsTopLeft, Sun } from "lucide-react";
+import {
+  Boxes,
+  Clock4,
+  Coins,
+  Keyboard,
+  Menu,
+  Moon,
+  Newspaper,
+  PanelsTopLeft,
+  Sun,
+} from "lucide-react";
 import { memo, useEffect, useState, type RefObject } from "react";
 
 import type { CanvasImportProvider } from "@weftcanvas/contracts";
@@ -13,7 +23,9 @@ import {
 import { useProjectAssetStore } from "../state/project-asset-store";
 import { useProjectLibraryStore } from "../state/project-library-store";
 import { useWalletStore } from "../state/wallet-store";
+import { startSiteChangesPolling, useSiteChangesStore } from "../state/site-changes-store";
 import { CanvasImportDialog, CanvasImportMenu } from "./third-party-canvas-import";
+import { SiteChangesPanel } from "./site-changes-panel";
 import { TopBarSettings } from "./top-bar-settings";
 
 type TopBarProps = {
@@ -72,6 +84,10 @@ export const TopBar = memo(function TopBar({
   const isAuthenticated = identityStatus === "authenticated";
   // 导入第三方画布：来源选择与对话框都在顶栏这一层，导入过程本身由画布 store 负责。
   const [importProvider, setImportProvider] = useState<CanvasImportProvider | null>(null);
+  // 站内变动：铃铛入口 + 未读角标，面板本身 portal 到 body（不撑顶栏布局）。
+  const [siteChangesOpen, setSiteChangesOpen] = useState(false);
+  const [siteChangesTrigger, setSiteChangesTrigger] = useState<HTMLButtonElement | null>(null);
+  const siteChangesUnread = useSiteChangesStore((state) => state.unread);
 
   // 顶栏 mount 时若需要预拉取任务列表（用于角标），但不在每次渲染都打——保持轻量
   useEffect(() => {
@@ -80,11 +96,14 @@ export const TopBar = memo(function TopBar({
     }
   }, [isAuthenticated, membershipTasks, membershipTasksStatus, requestMembershipTasks]);
 
+  // 站内变动轮询（模型/价格 diff + 公告）：挂载即拉一次，之后 5 分钟一次。
+  useEffect(() => startSiteChangesPolling(), []);
+
   const avatarInitial = (identitySession?.user.displayName ?? "?").slice(0, 1).toUpperCase();
   // 会员等级颜色环——刻意避开红色系（红=报错联想，负反馈太强）：
   // pro=琥珀金（高级感） / standard=蓝 / basic=玉绿 / lite=中性素环（入门档不染色）。
   const tierRingColor =
-    activeMembershipTier === "pro"
+    activeMembershipTier === "pro" || activeMembershipTier === "super"
       ? "var(--wc-amber)"
       : activeMembershipTier === "standard"
         ? "var(--wc-blue)"
@@ -95,7 +114,7 @@ export const TopBar = memo(function TopBar({
             : null;
   // 头像默认底色——与色环同系淡染；lite/免费档用中性底
   const avatarFallbackBg =
-    activeMembershipTier === "pro"
+    activeMembershipTier === "pro" || activeMembershipTier === "super"
       ? "color-mix(in srgb, var(--wc-amber) 30%, var(--wc-surface-strong))"
       : activeMembershipTier === "standard"
         ? "color-mix(in srgb, var(--wc-blue) 28%, var(--wc-surface-strong))"
@@ -184,6 +203,30 @@ export const TopBar = memo(function TopBar({
           onCloseSettings={onCloseSettings}
         />
 
+        {/* 站内变动：模型上下架 / 调价 / 公告的时间线，未读挂角标 */}
+        <button
+          type="button"
+          ref={setSiteChangesTrigger}
+          className="wc-icon-button wc-site-changes-trigger"
+          data-wc-preserve-drawers
+          aria-label="站内变动"
+          title={
+            siteChangesUnread
+              ? `站内变动 · ${siteChangesUnread} 条未读`
+              : "站内变动 · 模型 / 价格 / 公告"
+          }
+          aria-expanded={siteChangesOpen}
+          aria-haspopup="dialog"
+          onClick={() => setSiteChangesOpen((value) => !value)}
+        >
+          <Newspaper aria-hidden="true" />
+          {siteChangesUnread > 0 ? (
+            <span className="wc-site-changes-badge" aria-hidden="true">
+              {siteChangesUnread > 9 ? "9+" : siteChangesUnread}
+            </span>
+          ) : null}
+        </button>
+
         {/* 任务记录与积分流水：保持在外部入口（设置键右、头像左），不进任何下拉 */}
         <button
           type="button"
@@ -243,6 +286,11 @@ export const TopBar = memo(function TopBar({
           </button>
         ) : null}
       </div>
+      <SiteChangesPanel
+        open={siteChangesOpen}
+        onClose={() => setSiteChangesOpen(false)}
+        triggerEl={siteChangesTrigger}
+      />
       {importProvider ? (
         <CanvasImportDialog
           key={importProvider}

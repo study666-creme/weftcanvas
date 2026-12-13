@@ -5,7 +5,11 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ json: { ok: true, data: null } }),
   );
   await page.goto("/canvas");
-  await page.evaluate(() => localStorage.clear());
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem("weftcanvas:theme-mode", "manual");
+    localStorage.setItem("weftcanvas:theme", "dark");
+  });
   await page.reload();
 });
 
@@ -23,7 +27,8 @@ test("zoom dot background can be selected, scales with the viewport, and persist
   await expect(shell).toHaveAttribute("data-canvas-background", "zoom-dots");
   const dotGrid = page.getByTestId("canvas-zoom-dot-grid");
   await expect(dotGrid).toBeVisible();
-  await expect(dotGrid).toHaveCSS("background-color", "rgb(13, 13, 13)");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(dotGrid).toHaveCSS("background-color", "rgb(18, 19, 21)");
   expect(await dotGrid.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain(
     "radial-gradient",
   );
@@ -61,7 +66,7 @@ test("zoom dot background can be selected, scales with the viewport, and persist
 
   await page.getByLabel("切换主题").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect(dotGrid).toHaveCSS("background-color", "rgb(231, 232, 229)");
+  await expect(dotGrid).toHaveCSS("background-color", "rgb(242, 243, 245)");
   await page.screenshot({ path: testInfo.outputPath("zoom-dot-grid-light.png") });
 
   await page.reload();

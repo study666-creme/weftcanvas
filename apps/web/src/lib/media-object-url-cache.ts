@@ -94,7 +94,18 @@ export function releaseMediaObjectUrl(mediaId: string) {
   }, OBJECT_URL_RELEASE_GRACE_MS);
 }
 
+/** Source bytes, decoded preview levels and movie posters have distinct
+ * ownership. A level-one thumbnail must never alias the download URL. */
+export function mediaObjectUrlKey(mediaId: string, level?: 1 | 2 | 3) {
+  return level === undefined ? mediaId : `thumb:${level}:${mediaId}`;
+}
+
 export function invalidateMediaObjectUrl(mediaId: string) {
+  invalidateEntry(mediaId);
+  for (const level of [1, 2, 3] as const) invalidateEntry(mediaObjectUrlKey(mediaId, level));
+}
+
+function invalidateEntry(mediaId: string) {
   const entry = mediaObjectUrls.get(mediaId);
   if (!entry) return;
   mediaObjectUrls.delete(mediaId);
@@ -104,5 +115,5 @@ export function invalidateMediaObjectUrl(mediaId: string) {
 }
 
 export function clearMediaObjectUrlCache() {
-  for (const mediaId of [...mediaObjectUrls.keys()]) invalidateMediaObjectUrl(mediaId);
+  for (const mediaId of [...mediaObjectUrls.keys()]) invalidateEntry(mediaId);
 }

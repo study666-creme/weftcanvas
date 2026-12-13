@@ -8,6 +8,7 @@ import type { CanvasCommandBroker } from "./connectors/canvas-command-broker.js"
 import { CatalogUnavailableError, WeftcanvasCatalogAdapter } from "./catalog/adapter.js";
 import { type ModelOverrideStore } from "./catalog/overrides.js";
 import type { AnnouncementStore } from "./announcements/store.js";
+import { MemorySiteChangeStore, type SiteChangeStore } from "./site-changes/store.js";
 import { GenerationQuoteService, QuoteValidationError } from "./catalog/quote.js";
 import type { ModelHealthProvider } from "./catalog/model-health.js";
 import type { CanvasOpsService } from "./ops/service.js";
@@ -30,6 +31,7 @@ import { type ApiErrorStatus, errorResponse } from "./http/errors.js";
 import { registerMusicRoutes } from "./media/music-routes.js";
 import { registerCanvasImportRoutes } from "./canvas-import/routes.js";
 import { registerOperatorRoutes } from "./admin/operator-routes.js";
+import type { UpstreamKeyStore } from "./admin/upstream-key-store.js";
 import { registerGenerationRoutes } from "./generation/routes.js";
 import type { GenerationApi } from "./generation/api.js";
 import { registerAccountDomainRoutes } from "./identity/account-routes.js";
@@ -55,6 +57,8 @@ import { registerAgentSkillRoutes } from "./agent/skills-routes.js";
 import { registerAgentConversationRoutes } from "./agent/conversation-routes.js";
 import { registerAgentConnectorRoutes } from "./agent/connector-routes.js";
 import { registerConnectorRoutes } from "./connectors/routes.js";
+import { registerShowcaseRoutes } from "./media/showcase-routes.js";
+import type { ShowcaseStore } from "./media/showcase-store.js";
 import { registerMediaUploadRoutes } from "./media/upload-routes.js";
 import { registerMediaContentRoutes } from "./media/content-routes.js";
 import { registerMediaLibraryRoutes } from "./media/library-routes.js";
@@ -121,12 +125,15 @@ type ApiDependencies = {
    */
   trustedProxySpec?: string;
   media?: MediaService;
+  showcase?: ShowcaseStore;
   cloudResources?: CloudResourceService;
   /** 模型成功率聚合（来自真实生成任务）；缺省则目录不带 health。 */
   modelHealth?: ModelHealthProvider;
   /** 画布运营后台（只读监控）；缺 secret 时整个面不可见。 */
   ops?: CanvasOpsService;
   opsAdminSecret?: string;
+  /** 上游模型令牌的配置面（服务端代理到 provider）；缺省时整体 404。 */
+  upstreamKeys?: UpstreamKeyStore;
   multipartMedia?: Pick<
     MediaMultipartService,
     "createUpload" | "signParts" | "getState" | "complete" | "abort"
@@ -170,6 +177,11 @@ type ApiDependencies = {
    */
   announcements?: AnnouncementStore;
   announcementsAdminSecret?: string;
+  /**
+   * 画布「站内变动」存储（模型上下架 / 调价自动 diff + 公告的时间线）。
+   * 缺省走进程内存储：自托管/测试环境不落盘也能用，重启后从当天重新记。
+   */
+  siteChanges?: SiteChangeStore;
 };
 
 const DEFAULT_IDENTITY_COOKIE = { name: "weftcanvas_session", secure: false } as const;
@@ -258,14 +270,19 @@ export function createApiApp(dependencies: ApiDependencies) {
   });
 
   registerOperatorRoutes(app, {
+    hasGalleryReview: Boolean(
+      dependencies.registerAccountRoutes && dependencies.announcementsAdminSecret,
+    ),
     catalogAdapter: dependencies.catalog,
     modelOverrides: dependencies.modelOverrides,
     modelOverridesAdminSecret: dependencies.modelOverridesAdminSecret,
     modelHealth: dependencies.modelHealth,
     announcements: dependencies.announcements,
     announcementsAdminSecret: dependencies.announcementsAdminSecret,
+    siteChanges: dependencies.siteChanges ?? new MemorySiteChangeStore(),
     ops: dependencies.ops,
     opsAdminSecret: dependencies.opsAdminSecret,
+    ...(dependencies.upstreamKeys ? { upstreamKeys: dependencies.upstreamKeys } : {}),
   });
 
   registerGenerationRoutes(app, {
@@ -323,6 +340,14 @@ export function createApiApp(dependencies: ApiDependencies) {
     identityCookie,
   });
 
+  registerShowcaseRoutes(app, {
+    store: dependencies.showcase,
+    media: dependencies.media,
+    generation: dependencies.generation,
+    identity: dependencies.identity,
+    identityCookie,
+    allowedOrigins: dependencies.allowedOrigins,
+  });
   registerMediaUploadRoutes(app, {
     media: dependencies.media,
     multipartMedia: dependencies.multipartMedia,
@@ -398,6 +423,8 @@ export function createApiApp(dependencies: ApiDependencies) {
   dependencies.registerAccountRoutes?.(app, {
     identity: dependencies.identity,
     identityCookie,
+    operatorSecret: dependencies.announcementsAdminSecret,
+    allowedOrigins: dependencies.allowedOrigins,
   });
 
   app.notFound((context) => errorResponse(context, 404, "NOT_FOUND", "没有找到这个接口"));

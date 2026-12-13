@@ -2,6 +2,7 @@ import type { ModelModality } from "@weftcanvas/contracts";
 
 import type { WeftcanvasEdge, WeftcanvasNode } from "../types";
 import { nodeDefaultDimensions } from "./node-factory";
+import { sameGraphValue } from "./same-graph-value";
 import { generationParametersAspectRatio } from "./node-size";
 
 export function isGenerationModality(kind: WeftcanvasNode["data"]["kind"]): kind is ModelModality {
@@ -92,42 +93,48 @@ export function getSharedConfigurationIndex(
 export function syncConfigurationTargets(
   nodes: WeftcanvasNode[],
   edges: WeftcanvasEdge[],
-  sourceId: string,
+  sourceId?: string,
 ): WeftcanvasNode[] {
+  if (!edges.length || !nodes.some((node) => node.data.kind === "config")) return nodes;
+  // One index and one pass even for projects with many configuration nodes.
+  // A clean project retains its exact node references (no writes on reload).
   const index = createConfigurationIndex(nodes, edges);
-  const source = index.nodeById.get(sourceId);
-  if (source?.data.kind !== "config") return nodes;
-  const modality = source.data.config?.modality ?? "image";
-  if (!isConfigModality(modality)) return nodes;
-
-  const targetIds = new Set(
-    edges.filter((edge) => edge.source === sourceId).map((edge) => edge.target),
-  );
-  if (!targetIds.size) return nodes;
-
-  return nodes.map((node) => {
-    if (!targetIds.has(node.id) || node.data.kind !== modality) return node;
-    if (findConfigurationSourceWithIndex(index, node.id)?.id !== sourceId) return node;
-    const generation = {
-      ...node.data.generation,
-      modelId: source.data.generation.modelId,
-      parameters: structuredClone(source.data.generation.parameters),
-      maxOutputTokens: source.data.generation.maxOutputTokens,
-      error: null,
-    };
-    const syncedNode = {
-      ...node,
+  let result = nodes;
+  for (const [i, node] of nodes.entries()) {
+    if (!isConfigModality(node.data.kind)) continue;
+    const source = findConfigurationSourceWithIndex(index, node.id);
+    if (!source || (sourceId !== undefined && source.id !== sourceId)) continue;
+    const target = node.data.generation;
+    const config = source.data.generation;
+    const same =
+      target.modelId === config.modelId &&
+      target.maxOutputTokens === config.maxOutputTokens &&
+      sameGraphValue(target.parameters, config.parameters);
+    // Do not reset a target's job error on an unrelated edit or reopen.
+    const sized =
+      node.data.media || config.aspectExplicit
+        ? resizeMediaNodeToGenerationParameters(node, config.parameters)
+        : node;
+    if (same && sized === node) continue;
+    if (result === nodes) result = nodes.slice();
+    result[i] = {
+      ...sized,
       data: {
         ...node.data,
-        generation,
+        generation: same
+          ? target
+          : {
+              ...target,
+              modelId: config.modelId,
+              parameters: structuredClone(config.parameters),
+              maxOutputTokens: config.maxOutputTokens,
+              error: null,
+            },
         updatedAt: Date.now(),
       },
     };
-    // 配置来源上自动写入的模型默认参数不代表创建者的选择，空目标节点保持
-    // 默认画幅几何；用户在配置节点上显式配置过画幅才同步改写几何。
-    if (!syncedNode.data.media && !source.data.generation.aspectExplicit) return syncedNode;
-    return resizeMediaNodeToGenerationParameters(syncedNode, generation.parameters);
-  });
+  }
+  return result;
 }
 
 export function resizeMediaNodeToGenerationParameters(
@@ -174,7 +181,5 @@ function isConfigModality(value: unknown): value is Exclude<ModelModality, "text
 }
 
 export function syncAllConfigurationTargets(nodes: WeftcanvasNode[], edges: WeftcanvasEdge[]) {
-  return nodes
-    .filter((node) => node.data.kind === "config")
-    .reduce((current, node) => syncConfigurationTargets(current, edges, node.id), nodes);
+  return syncConfigurationTargets(nodes, edges);
 }

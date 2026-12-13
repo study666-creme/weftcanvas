@@ -150,17 +150,17 @@
 }
 
 :root[data-node-style="imax"]
-  .wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging)
+  .wc-workspace:is(.is-viewport-moving, .is-node-dragging)
   .wc-node-surface {
   box-shadow: none;
   transition: none;
 }
 
 :root[data-node-style="imax"]
-  .wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging)
+  .wc-workspace:is(.is-viewport-moving, .is-node-dragging)
   .wc-node-surface::before,
 :root[data-node-style="imax"]
-  .wc-workspace:is(.is-space-pan, .is-viewport-moving, .is-node-dragging)
+  .wc-workspace:is(.is-viewport-moving, .is-node-dragging)
   .wc-node-surface::after {
   display: none;
 }

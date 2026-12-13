@@ -1,111 +1,22 @@
-# Local Project Library
+# 本地项目与完整备份
 
-The desktop canvas currently uses a local-first multi-project library. Project
-switching does not reload the page and does not share graph identity between
-projects.
+## 在工作室里管理项目
 
-## Implemented lifecycle
+首页「我的项目」与画布的项目库使用同一个本地库。新建从空画布开始；切换前保存当前项目；复制或导入使用新标识，不覆盖原项目。预设与配色存在界面偏好里，不会被示例工程替换。
 
-- Create a clean project while first persisting the active project.
-- Search and switch projects from the left project sidebar.
-- Rename active or inactive projects.
-- Duplicate a project with new project, node, edge, and group ids.
-- Clear copied generation job bindings, runtime errors, selection, and progress.
-- Delete active or inactive projects with an explicit confirmation dialog.
-- Import a validated project as a new project rather than overwriting an
-  existing project with colliding ids.
-- Export the active validated project as a versioned JSON document.
-- Migrate the former single-project local-storage key on first load.
+## 两种导出
 
-## Empty new-project invariant
+| 格式         | 包含                                     | 适合                                                               |
+| ------------ | ---------------------------------------- | ------------------------------------------------------------------ |
+| 项目 JSON    | 版本化画布结构、分组、视口、媒体引用。   | 查看或共享图结构；不会捎带浏览器里的媒体文件。                     |
+| 完整备份 ZIP | 工程清单、画布结构和可读的项目媒体文件。 | 换设备、清浏览器前或归档作品。遇到无法读取的文件，备份会报出缺项。 |
 
-A newly created project always starts empty: `nodes: []`, `edges: []`, and
-`groups: []`, with no selection, undo/redo history, or transaction residue, a
-usable default viewport, and normal persistence/save state. This applies at
-every new-project boundary: a first-time browser with no valid local project,
-an explicit New Project action (`resetProject`), and the empty replacement
-created after deleting the final project. Node creation tools remain fully
-usable from the empty canvas and do not require any starter anchor.
+完整备份可从画布项目菜单执行。恢复时，在「我的项目」或画布项目库选「导入」，选择 ZIP，等媒体校验与恢复完成。导入成功后打开的是独立副本。若报告部分恢复，先检查缺失素材再删除原文件。生成服务的 Key、账号会话、历史任务和界面主题不随 ZIP 迁移。
 
-## Default viewport invariant
+可先恢复 [《海上末班车》](../apps/web/public/examples/coast.weftcanvas-backup.zip) 或 [《追光档案》](../apps/web/public/examples/orbit.weftcanvas-backup.zip) 检查流程。也可以在本地首页的「发现灵感 → 推荐」直接打开副本。打开不会调用模型。
 
-New-project boundaries use a neutral 70% viewport (`createEmptyProjectViewport`:
-`{ x: window.innerWidth / 2, y: window.innerHeight / 2, zoom: 0.7 }`, exactly
-`{ x: 720, y: 450, zoom: 0.7 }` on a 1440x900 desktop). The flow origin is
-centered in the reachable editing area, so toolbar creation immediately centers
-a new node and the empty grid is usable without panning. The 0.7 zoom renders a
-fresh standard landscape image/video node at a moderate ~238 screen-pixel width
-(340 x 0.7), clear of persistent chrome, with both side add controls visible
-when the node is selected. Existing stored, imported, duplicated, cloud, and
-legacy projects are never reset: their saved viewport is restored byte-for-byte
-on every open, and only true new-project boundaries apply the 70% default.
+## 存储与边界
 
-## Stable node-size invariant
+项目快照和摘要索引保存在当前来源的 localStorage：`weftcanvas:projects:v1`、`weftcanvas:active-project:v1` 和独立的 `weftcanvas:project-data:v1:<id>`。媒体在 IndexedDB 的 `weftcanvas-media`。清除站点数据、使用隐私窗口、换域名或浏览器时，本地数据不会自动迁移。同一工程可多开查看；不要在多个标签页同时编辑同一个本地项目。
 
-A newly created node's intrinsic canvas dimensions come only from its kind, the
-selected aspect ratio, the media ratio, and explicit user resizing. They are
-never derived from the viewport zoom at creation: creating a node at a 10%
-overview no longer inflates it (the former `nodeCreationScaleForZoom` 6x cap was
-removed), so the same node at 100% keeps its normal 340-380 canvas-pixel family
-instead of occupying most of the screen, and at 0.1 it becomes a true
-overview-sized node. This applies consistently to toolbar creation, context-menu
-creation, quick-add/connected nodes, generated-result nodes, clipboard/paste,
-file drop/import, captured images, and all layout helpers that previously
-received the creation-zoom scale.
-
-Already-persisted project graphs are preserved exactly, including intentionally
-resized or historically inflated node dimensions; legitimate user resizing is
-indistinguishable from any historical adaptation, so no heuristic normalization
-is applied. Generated-result nodes may still inherit the explicit user-resize
-scale of their origin node (never the viewport zoom), and media arriving after
-creation is fitted to the media ratio at the node's existing explicit scale.
-
-Existing local projects, the legacy single-project migration, imports,
-duplicates, cloud-project replacement, and undo/redo snapshots load unchanged;
-they are never identified or pruned by body text, node kind, position, count,
-or edge shape.
-
-The browser index stores only project summaries. Every full snapshot remains in
-its own key so one malformed entry does not make the entire library unreadable.
-If the summary index is missing or corrupt, the loader scans valid project keys
-and reconstructs it.
-
-## Storage keys
-
-```text
-weftcanvas:projects:v1
-weftcanvas:active-project:v1
-weftcanvas:project-data:v1:<encoded-project-id>
-```
-
-The migrated key is `weftcanvas:project:v1`. It is removed only after a
-valid legacy project has been written into the new library.
-
-## Media boundary
-
-Project JSON contains validated media metadata and ids, not local media bytes.
-Local image, video, and audio bytes remain in the `weftcanvas-media`
-IndexedDB database. Duplicated projects may intentionally reference the same
-local media id.
-
-Therefore, the current JSON export is suitable for graph inspection, same-
-browser duplication, and server-media projects. It is not yet a portable backup
-for local media on another browser or device. Portable project packages must
-bundle referenced local objects or upload them to account-scoped cloud storage;
-that work belongs to the cloud-project milestone and must not be represented as
-complete before byte-level restore tests pass.
-
-Import accepts only validated, bounded project files. Payloads larger than
-`PROJECT_IMPORT_MAX_BYTES` (4 MiB) are rejected before parsing, malformed JSON
-and schema-invalid files are explicitly refused with distinct messages, and a
-rejected import never replaces or corrupts the current project. Imported files
-may intentionally reference local media ids whose bytes are absent in the
-current browser; such nodes render an explicit unavailable state instead of
-fabricated media.
-
-## Cloud synchronization boundary
-
-The local project id will remain the stable client identity when cloud sync is
-added. The server must use revision or ETag preconditions, preserve a local
-recovery copy on conflict, and never silently replace a newer local graph.
-Account cloud projects are optional; anonymous local editing remains usable.
+JSON 大小上限 4 MiB。格式错误或校验失败不会覆盖现有项目。媒体引用缺失时展示不可用状态，不用样图代替真实内容。需要跨设备同步时可以配置 [自托管账号](IDENTITY-AND-WALLET.md)，也可以通过完整备份手动迁移。公开流程与私人备份的适用范围不同，见 [成片与创作流程](VIDEO-SHOWCASE.md)。

@@ -1,6 +1,14 @@
+/* Never pair a document-wide :has() with a universal descendant here.
+   Adding a toolbar or a single handle would invalidate the entire graph. */
 .has-wc-cursor,
 .has-wc-cursor * {
   cursor: none !important;
+}
+
+.has-wc-cursor dialog[open],
+.has-wc-cursor dialog[open] *,
+.has-wc-cursor dialog[open]::backdrop {
+  cursor: revert !important;
 }
 
 .has-wc-cursor audio,
@@ -126,6 +134,20 @@
     opacity 100ms ease;
 }
 
+.wc-app-cursor--orbit .wc-app-cursor-arrow {
+  filter: none;
+}
+.wc-app-cursor--orbit .wc-app-cursor-arrow-shell {
+  fill: #f6fbff;
+  stroke: #182438;
+}
+.wc-app-cursor--orbit .wc-app-cursor-arrow-core {
+  fill: #68a8c9;
+}
+.wc-app-cursor--orbit .wc-app-cursor-pointer::after {
+  display: none;
+}
+
 .wc-app-cursor-textbar {
   position: absolute;
   top: 2px;
@@ -207,12 +229,14 @@
   opacity: 0;
 }
 
+.wc-app-cursor--orbit.is-pan .wc-app-cursor-hand--classic,
 .wc-app-cursor--classic.is-pan .wc-app-cursor-hand--classic,
 .wc-app-cursor--precision.is-pan .wc-app-cursor-hand--precision {
   opacity: 1;
   transform: rotate(-5deg) scale(1);
 }
 
+.wc-app-cursor--orbit.is-pan.is-down .wc-app-cursor-hand--classic,
 .wc-app-cursor--classic.is-pan.is-down .wc-app-cursor-hand--classic,
 .wc-app-cursor--classic.is-pan.is-pan-grabbing .wc-app-cursor-hand--classic,
 .wc-app-cursor--precision.is-pan.is-down .wc-app-cursor-hand--precision,
@@ -306,6 +330,9 @@
   border-right-color: color-mix(in srgb, var(--wc-cursor-contrast) 32%, transparent);
   border-radius: 50%;
   content: "";
+}
+
+.wc-app-cursor--precision.is-visible .wc-app-cursor-precision::after {
   animation: wc-cursor-precision-orbit 3.8s linear infinite;
 }
 

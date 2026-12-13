@@ -26,7 +26,7 @@ function matches(item: PaletteItem, needle: string) {
 }
 
 /**
- * ⌘K / Ctrl+K 全局搜索：操作、项目、作品、模板一处直达。纯键盘可用——
+ * ⌘K / Ctrl+K 全局搜索：操作、项目、作品一处直达。纯键盘可用——
  * ↑↓ 选择，Enter 执行，Esc 关闭；鼠标悬停同步高亮。
  */
 export function HomeCommandPalette({
@@ -93,7 +93,7 @@ export function HomeCommandPalette({
           <input
             ref={inputRef}
             value={query}
-            placeholder="搜索项目、作品、模板，或输入要做的事…"
+            placeholder="搜索项目、作品，或输入要做的事…"
             aria-label="搜索"
             role="combobox"
             aria-expanded="true"

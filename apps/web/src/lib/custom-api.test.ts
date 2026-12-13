@@ -1509,6 +1509,50 @@ describe("Grok custom video requests", () => {
   });
 });
 
+describe("Kling custom video requests", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /**
+   * 线上报障（2026-11-18）：可灵 v3.0 只有首帧 / 尾帧槽位，通用参考图字段会被
+   * 上游按「this model does not accept reference images」拒绝。知识库必须把
+   * 一张图绑成 first_frame，而不是 reference。
+   */
+  it("binds Kling's single reference image to first_frame instead of a generic reference", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const model = createSyntheticCustomModel("kling-v3.0", "video");
+    const route = createSyntheticCustomRoute("kling-v3.0", "video")!;
+
+    await expect(
+      executeCustomGeneration({
+        connection: { baseUrl: "http://127.0.0.1", apiKey: "secret" },
+        model,
+        route,
+        parameters: { prompt: "镜头缓缓推进，女孩抬头看向窗外", aspect_ratio: "16:9" },
+        inputs: {
+          images: ["https://media.example/first.png"],
+          styleImages: [],
+          elementImages: [],
+          videos: [],
+          audios: [],
+        },
+      }),
+    ).rejects.toMatchObject({ code: "VIDEO_TASK_MISSING" });
+
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      version: "video.v1",
+      model: "kling-v3.0",
+      operation: "image_to_video",
+      duration_seconds: 10,
+      aspect_ratio: "16:9",
+      resolution: "720p",
+      media_inputs: [
+        { kind: "image", role: "first_frame", url: "https://media.example/first.png" },
+      ],
+    });
+  });
+});
+
 describe("custom API audio execution", () => {
   afterEach(() => vi.unstubAllGlobals());
 

@@ -1,0 +1,151 @@
+.wc-batch-trigger,
+.wc-batch-bar {
+  --batch-panel: var(--home-panel, var(--wc-surface));
+  --batch-fg: var(--home-text, var(--wc-text));
+  --batch-line: var(--home-line, var(--wc-border));
+  color: var(--batch-fg);
+}
+button.wc-batch-trigger,
+.wc-batch-bar :is(input, button, select) {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--batch-line);
+  border-radius: 8px;
+  background: var(--batch-panel);
+  color: var(--batch-fg);
+  font: inherit;
+  font-size: 12px;
+  min-height: 31px;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+button.wc-batch-trigger,
+.wc-batch-bar button,
+.wc-batch-bar select {
+  cursor: pointer;
+}
+button.wc-batch-trigger {
+  flex: none;
+}
+.wc-batch-trigger svg,
+.wc-batch-bar svg {
+  width: 14px;
+  height: 14px;
+}
+button.wc-batch-trigger:not(:disabled):hover,
+.wc-batch-bar button:hover:not(:disabled),
+button.wc-batch-trigger[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--batch-fg) 9%, var(--batch-panel));
+}
+button.wc-batch-trigger:disabled,
+.wc-batch-bar :disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.wc-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  font-size: 12px;
+  border: 1px solid var(--batch-line);
+  border-radius: 12px;
+  margin: 0 0 13px;
+  background: var(--batch-panel);
+}
+.wc-batch-bar input {
+  width: 130px;
+}
+.wc-batch-bar select {
+  max-width: 145px;
+}
+.wc-batch-bar small {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.wc-batch-bar button.is-save {
+  background: var(--batch-fg);
+  color: var(--batch-panel);
+}
+.wc-batch-bar button.is-save:hover:not(:disabled) {
+  color: var(--batch-fg);
+}
+.wc-batch-bar .is-remove,
+.wc-batch-bar small[role="alert"] {
+  color: var(--wc-danger, #c64848);
+}
+.wc-asset-library-content > .wc-batch-bar,
+.wc-workspace-assets-main > .wc-batch-bar {
+  grid-row: 2;
+  margin: 0 9px 5px;
+  gap: 6px;
+  padding: 7px;
+}
+.wc-asset-library-content > .wc-resource-toolbar:has(.wc-batch-trigger),
+.wc-workspace-assets-toolbar:has(.wc-batch-trigger) {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.wc-asset-library-content:has(.wc-batch-trigger) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.wc-asset-library-content .wc-resource-search,
+.wc-workspace-assets-main .wc-workspace-assets-search {
+  min-width: 94px;
+  flex: 1;
+}
+.wc-batch-item {
+  position: relative;
+  isolation: isolate;
+}
+.wc-batch-item
+  :is(
+    .wc-asset-item-actions,
+    .wc-workspace-asset-actions,
+    .wc-asset-category-select,
+    .wc-home-work-actions
+  ) {
+  visibility: hidden;
+}
+.wc-batch-item button.wc-batch-mark {
+  display: block;
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 2px solid transparent;
+  padding: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+}
+.wc-batch-item button.wc-batch-mark[aria-pressed="true"] {
+  border-color: var(--wc-jade);
+  background: color-mix(in srgb, var(--wc-jade) 9%, transparent);
+}
+.wc-batch-item .wc-batch-mark > span {
+  width: 23px;
+  height: 23px;
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  background: #141923b5;
+  border: 1px solid #fff;
+  border-radius: 7px;
+  color: #fff;
+}
+.wc-batch-mark[aria-pressed="true"] > span {
+  background: #156b52;
+}
+.wc-batch-mark svg {
+  width: 16px;
+  height: 16px;
+}

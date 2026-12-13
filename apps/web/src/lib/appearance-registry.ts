@@ -26,7 +26,7 @@ export type AppearanceOption = {
    * 连线线形档声明复用哪种内置几何（is-soft-curve 类名与默认曲率）。
    * 纯 CSS 换肤的线形包（如琥珀）声明 "taut" 即可，不用碰路径生成。
    */
-  geometry?: "taut" | "gravity";
+  geometry?: "taut" | "gravity" | "orbit";
   /** 覆盖内置几何的默认曲率（贝塞尔 curvature）。 */
   pathCurvature?: number;
   /** 内置档位标记；仅供诊断，卸载行为与注册档位一致。 */

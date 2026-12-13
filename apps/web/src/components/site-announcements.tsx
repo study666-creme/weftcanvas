@@ -85,6 +85,10 @@ export function SiteAnnouncements() {
   const onboardingRunning = useOnboardingStore((state) => state.status === "running");
 
   useEffect(() => {
+    // A share opens its own modal. Do not leave a second modal underneath it
+    // or record an announcement dismissal the guest did not choose.
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("tab") === "explore" && (query.get("video") || query.get("picture"))) return;
     let cancelled = false;
     const load = async () => {
       try {

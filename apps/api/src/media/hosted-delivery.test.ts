@@ -7,6 +7,7 @@ import type { Server } from "node:http";
 
 import { createApiApp } from "../app.js";
 import { IdentityService } from "../identity/service.js";
+import { MEDIA_THUMB_CACHE_CONTROL } from "./http.js";
 import type {
   ActiveIdentitySession,
   CreateIdentityAccountResult,
@@ -21,6 +22,7 @@ const USER_ID = "99999999-9999-4999-8999-999999999999";
 const TOKEN = "H".repeat(43);
 const HOSTED_MEDIA_ID = "phm_canvas-video-delivery_0";
 const VIDEO = Buffer.from("hosted-video-bytes-for-the-real-listener");
+const THUMB_BYTES = Buffer.from("512px-hosted-derivative");
 
 /**
  * 托管成片经真实 node 监听器交付的回归。
@@ -46,7 +48,8 @@ describe.each([
     server = null;
   });
 
-  async function start(archiveDrainsClone: boolean) {
+  async function start(archiveDrainsClone: boolean, options: { thumb?: boolean } = {}) {
+    const variants: Array<string | undefined> = [];
     const identity = new IdentityService(new MemoryIdentityStore(), {
       now: () => NOW,
       createId: () => USER_ID,
@@ -68,7 +71,25 @@ describe.each([
       identity,
       generation: {
         // 与 `openMedia` 的产出形状一致：本地构造的流式响应。
-        openMedia: async (_ownerId, _mediaId, _token, range) => {
+        openMedia: async (_ownerId, _mediaId, _token, range, _projectId, _signal, variant) => {
+          variants.push(variant);
+          if (options.thumb) {
+            // 派生展示图：小体量、可长缓存，且由服务实现自己给出缓存策略。
+            const body = THUMB_BYTES;
+            return {
+              data: new Response(Readable.toWeb(Readable.from(body)) as ReadableStream, {
+                status: 200,
+                headers: {
+                  "Accept-Ranges": "bytes",
+                  "Cache-Control": MEDIA_THUMB_CACHE_CONTROL,
+                  "Content-Length": String(body.length),
+                  "Content-Type": "image/png",
+                  "X-Content-Type-Options": "nosniff",
+                },
+              }),
+              cacheControl: MEDIA_THUMB_CACHE_CONTROL,
+            };
+          }
           const match = range ? /^bytes=(\d+)-(\d+)?$/u.exec(range.trim()) : null;
           const start = match ? Number(match[1]) : 0;
           const end =
@@ -110,7 +131,7 @@ describe.each([
     const port = await new Promise<number>((resolve) => {
       created.listen(0, "127.0.0.1", () => resolve((created.address() as AddressInfo).port));
     });
-    return { cookie, base: `http://127.0.0.1:${port}` };
+    return { cookie, base: `http://127.0.0.1:${port}`, variants };
   }
 
   it("serves the full artifact with the delivery headers", async () => {
@@ -135,6 +156,34 @@ describe.each([
     expect(response.status).toBe(206);
     expect(response.headers.get("content-range")).toBe(`bytes 7-13/${VIDEO.length}`);
     expect(Buffer.from(await response.arrayBuffer())).toEqual(VIDEO.subarray(7, 14));
+  });
+
+  it("forwards the display thumbnail variant and keeps its long-lived cache header", async () => {
+    // 回归：展示请求的 `variant=thumb` 被路由丢掉，服务端按原图整份下发且带
+    // no-store。慢链路上前端有界加载在 12 秒后被中止并重试同一个整份下载，
+    // 于是一个已经「已完成」的任务永远停在「正在读取结果」。
+    const { cookie, base, variants } = await start(false, { thumb: true });
+    const response = await fetch(`${base}/api/v1/media/${HOSTED_MEDIA_ID}/content?variant=thumb`, {
+      headers: { Cookie: cookie },
+    });
+
+    expect(variants).toEqual(["thumb"]);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("cache-control")).toBe(MEDIA_THUMB_CACHE_CONTROL);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(THUMB_BYTES);
+  });
+
+  it("never asks for the thumbnail when the request is an explicit download", async () => {
+    const { cookie, base, variants } = await start(true);
+    const response = await fetch(
+      `${base}/api/v1/media/${HOSTED_MEDIA_ID}/content?variant=thumb&download=1`,
+      { headers: { Cookie: cookie } },
+    );
+
+    expect(variants).toEqual([undefined]);
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(VIDEO);
   });
 });
 

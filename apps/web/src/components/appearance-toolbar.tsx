@@ -19,15 +19,29 @@ import {
   X,
   LoaderCircle,
 } from "lucide-react";
-import { Suspense, lazy, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  Children,
+  isValidElement,
+  type CSSProperties,
+  Suspense,
+  lazy,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 
 import {
+  DEFAULT_APPEARANCE,
+  ORBIT_APPEARANCE,
+  type CanvasAppearance,
   useUiPreferencesStore,
-  type ColorScheme,
   type DefaultNodeAspectRatio,
   type GenerationEffectStyle,
 } from "../state/ui-preferences-store";
+import { studioSchemes } from "./studio-palette";
 import { useAppearanceOptions } from "../lib/appearance-registry";
 
 /** 创作设置面板（自定义 API / 模型 / 本地保存）与协作面板按需加载。 */
@@ -43,21 +57,6 @@ const PluginSettingsPanel = lazy(async () => ({
 
 type SettingsSection = "ui" | "apis" | "models" | "local" | "collaboration" | "plugins";
 type AppearanceTab = "visual" | "interaction";
-
-/**
- * 配色方案。石墨是沿用的灰调；墨黑把底色压到近纯黑——节点靠 1px 描边分层、
- * 浮层靠内嵌高光与深影，原来并列的「纯黑」已并入这一档；素陶走材质路线，
- * 暖炭底 + 陶土铜强调，画面不显得贴在玻璃上；糖彩是多巴胺路线，玫红强调 +
- * 糖果语义色 + 暖影，底色仍是安静的奶油/茄紫。
- * 四套都跟随深浅主题，且与节点/界面样式正交，可任意组合。
- * 配色是产品级四档（带整套 CSS 方案），不走开放注册。
- */
-const colorSchemes: Array<{ id: ColorScheme; label: string }> = [
-  { id: "graphite", label: "石墨" },
-  { id: "ink", label: "墨黑" },
-  { id: "clay", label: "素陶" },
-  { id: "soda", label: "糖彩" },
-];
 
 const defaultAspectRatios: DefaultNodeAspectRatio[] = ["16:9", "9:16", "1:1", "4:3", "3:4"];
 
@@ -139,6 +138,30 @@ export function AppearanceToolbar({
   const setDefaultNodeAspectRatio = useUiPreferencesStore(
     (state) => state.setDefaultNodeAspectRatio,
   );
+  const previousAppearance = useRef<CanvasAppearance | null>(null);
+  const appearance: CanvasAppearance = {
+    colorScheme,
+    canvasVisualStyle,
+    chromeVisualStyle,
+    canvasBackgroundStyle,
+    generationEffectStyle,
+    edgePathStyle,
+    edgeFlowStyle,
+    cursorStyle,
+    nodePortStyle,
+  };
+  const orbitActive = Object.values(appearance).every((value) => value === "orbit");
+  const canRestore = orbitActive && previousAppearance.current !== null;
+  const toggleOrbit = () => {
+    const { setCanvasAppearance } = useUiPreferencesStore.getState();
+    if (orbitActive) {
+      setCanvasAppearance(previousAppearance.current ?? DEFAULT_APPEARANCE);
+      previousAppearance.current = null;
+    } else {
+      previousAppearance.current = appearance;
+      setCanvasAppearance(ORBIT_APPEARANCE);
+    }
+  };
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -297,6 +320,35 @@ export function AppearanceToolbar({
             aria-labelledby="wc-ui-settings-tab-visual"
             hidden={activeTab !== "visual"}
           >
+            <button
+              type="button"
+              className="wc-orbit-preset"
+              aria-label={
+                canRestore
+                  ? "恢复应用星轨前的外观"
+                  : orbitActive
+                    ? "恢复默认整套外观"
+                    : "应用星轨整套外观"
+              }
+              aria-pressed={orbitActive}
+              onClick={toggleOrbit}
+            >
+              <svg aria-hidden="true" viewBox="0 0 68 40" fill="none">
+                <circle cx="34" cy="20" r="15" fill="#b1d6ec" stroke="#edf8ff" />
+                <path fill="#253c50" d="M26 7a15 15 0 1 1-1 25C37 30 39 12 26 7Z" />
+                <path
+                  d="M20 21C-15 43 26 30 34 27S86 -1 48 13"
+                  stroke="#ffe2aa"
+                  strokeWidth="1.6"
+                />
+                <circle cx="55" cy="17" r="2.1" fill="#fff" />
+                <path d="M11 7v7m-3.5-3.5h7M52 28v5m-2.5-2.5h5" stroke="#b8cdff" />
+              </svg>
+              <strong>星轨</strong>
+              <span>
+                {canRestore ? "恢复之前的外观" : orbitActive ? "恢复默认外观" : "应用整套"}
+              </span>
+            </button>
             <PreferenceGroup
               icon={<Frame aria-hidden="true" />}
               label="节点"
@@ -335,12 +387,19 @@ export function AppearanceToolbar({
               label="配色"
               ariaLabel="配色方案"
             >
-              {colorSchemes.map((scheme) => (
+              {studioSchemes.map((scheme) => (
                 <PreferenceButton
                   key={scheme.id}
                   active={colorScheme === scheme.id}
                   onClick={() => setColorScheme(scheme.id)}
                 >
+                  <span
+                    aria-hidden="true"
+                    className="wc-palette-dot"
+                    style={{
+                      background: `linear-gradient(125deg, ${scheme.ink} 50%, ${scheme.paper} 50%)`,
+                    }}
+                  />
                   {scheme.label}
                 </PreferenceButton>
               ))}
@@ -519,14 +578,16 @@ function PreferenceGroup({
   label: string;
   ariaLabel: string;
   /**
-   * 决定这一组排成几列（见 appearance-panel.css 的 --* 规则）。档位是开放注册的
-   * （外观包/插件都能加），所以**选项数一变就要回来看这里**：格子数写死而选项变多，
-   * 多出来的那个会掉到第二行变成孤零零的一格。e2e/appearance-panel-rows.spec.ts
-   * 钉住了"每组都排成一行"，掉了行会直接红。
+   * 外观包可以增加选项。列数由实际按钮数量决定，不为每个档位硬编码列数。
    */
   variant?: "swatches" | "previews" | "ratios" | "nodes" | "edges" | "full";
   children: ReactNode;
 }) {
+  const entries = Children.toArray(children);
+  const index = entries.findIndex(
+    (item) => isValidElement<{ active: boolean }>(item) && item.props.active,
+  );
+  const track = variant !== "previews" && index >= 0;
   return (
     <section className={`wc-appearance-group ${variant ? `wc-appearance-group--${variant}` : ""}`}>
       <span className="wc-appearance-label">
@@ -537,6 +598,15 @@ function PreferenceGroup({
         className={`wc-appearance-segmented ${variant ? `wc-appearance-segmented--${variant}` : ""}`}
         role="group"
         aria-label={ariaLabel}
+        data-sliding={track || undefined}
+        style={
+          track
+            ? ({
+                "--wc-segments": entries.length,
+                "--wc-active-segment": index,
+              } as CSSProperties)
+            : undefined
+        }
       >
         {children}
       </div>
@@ -586,8 +656,14 @@ function GenerationEffectButton({
       onClick={onClick}
     >
       <span className="wc-generation-effect-preview" aria-hidden="true">
-        <span className="wc-generation-effect-preview-layer is-primary" />
-        <span className="wc-generation-effect-preview-layer is-secondary" />
+        {effect === "orbit" ? (
+          <span className="wc-orbit-eclipse" />
+        ) : (
+          <>
+            <span className="wc-generation-effect-preview-layer is-primary" />
+            <span className="wc-generation-effect-preview-layer is-secondary" />
+          </>
+        )}
         <span className="wc-generation-effect-preview-progress">
           <span />
         </span>

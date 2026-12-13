@@ -60,6 +60,44 @@ const GROK_VIDEO_SECONDS = Array.from({ length: 15 }, (_, index) => String(index
 const GROK_VIDEO_ASPECT_RATIOS = ["16:9", "9:16", "1:1"];
 const GROK_VIDEO_RESOLUTIONS = ["480p", "720p"];
 
+/**
+ * Midjourney 稳定版（mj-v6.1 / v7 / v8.1 / v8.2 / niji7）的画幅档。
+ *
+ * 稳定版把「画幅比例」放在 `size` 里，**没有 `resolution` 参数**：目录缺失时按
+ * 通用兼容档补一个 resolution 会被上游按 400 拒掉（「该模型不支持 resolution
+ * 参数：画幅比例请改用 size 字段设置」）。2K 只能走 v8.1 / v8.2 的 `hd` 开关。
+ */
+const MIDJOURNEY_STABLE_RATIOS = [
+  "auto",
+  "1:1",
+  "3:2",
+  "2:3",
+  "4:3",
+  "3:4",
+  "5:4",
+  "4:5",
+  "16:9",
+  "9:16",
+  "21:9",
+  "9:21",
+];
+const MIDJOURNEY_STABLE_QUALITIES = ["0.25", "0.5", "1", "2"];
+
+/**
+ * Kling 系列的画幅档与时长档。
+ *
+ * 首帧 / 尾帧是 `first_frame_url` / `last_frame_url`，不是通用 `image` /
+ * `reference_images`——后者会被判成「参考图」而遭拒（「this model does not
+ * accept reference images」）。分辨率固定 720p，不作为可选档下发。
+ *
+ * 时长档必须带 6：带参考图时上游硬性要求 6 秒（「reference images require
+ * 6 seconds」），只有 5 / 10 两档时用户根本选不出来，整单必失败。通用兼容档
+ * （`CUSTOM_COMMON_VIDEO_SECONDS`）同样保留 6，两处口径保持一致。
+ */
+const KLING_ASPECT_RATIOS = ["16:9", "9:16", "1:1"];
+const KLING_SECONDS = ["5", "6", "10"];
+const KLING_RESOLUTION = "720p";
+
 export function isGrokImagineVideoModel(modelId: string) {
   return modelId === GROK_IMAGINE_VIDEO_MODEL_ID || modelId === GROK_IMAGINE_VIDEO_15_MODEL_ID;
 }
@@ -88,6 +126,17 @@ function enumParameter(
     required: false,
     ...(defaultValue === undefined ? {} : { default: defaultValue }),
     options: [...options],
+    mutuallyExclusiveWith: [],
+  };
+}
+
+function booleanParameter(name: string, label: string, defaultValue?: boolean): ModelParameter {
+  return {
+    name,
+    label,
+    type: "boolean",
+    required: false,
+    ...(defaultValue === undefined ? {} : { default: defaultValue }),
     mutuallyExclusiveWith: [],
   };
 }
@@ -178,6 +227,129 @@ type KnowledgeEntry = {
 };
 
 /**
+ * Midjourney 稳定版（`mj-*`）的兼容计划。
+ *
+ * 只服务稳定版这一族：`midjourney` / `Midjourney-全系列` 走的是另一套图片端点，
+ * 字段表不同，不能套用这里的 size / hd。
+ */
+function midjourneyStablePlan(modelId: string): KnowledgePlan {
+  const niji = /niji/i.test(modelId);
+  // hd（2K）只有 v8.1 / v8.2 支持；v7、v6.1 与 niji7 下发会被上游拒绝。
+  const hdSupported = /^mj-v8\.[12](?:$|-)/i.test(modelId);
+  return {
+    modalities: ["image"],
+    description: "Midjourney 稳定版：画面比例走 size，v8.1 / v8.2 可用 hd 出 2K。",
+    imageInput: { min: 0, max: 5, multiple: true },
+    textRequired: true,
+    endpointPath: MIDJOURNEY_ENDPOINT,
+    uiParameters: [
+      promptParameter(),
+      enumParameter("size", "画面比例", MIDJOURNEY_STABLE_RATIOS, "auto"),
+      ...(niji ? [] : [enumParameter("quality", "画质", MIDJOURNEY_STABLE_QUALITIES, "1")]),
+      ...(hdSupported ? [booleanParameter("hd", "2K 高清", false)] : []),
+      booleanParameter("raw", "Raw 原始风格", false),
+      {
+        name: "negative_prompt",
+        label: "负面提示词",
+        description: "不想出现的内容；留空则不下发。",
+        type: "string",
+        required: false,
+        maxLength: 2_000,
+        mutuallyExclusiveWith: [],
+      },
+    ],
+    wireParameters: [
+      wire("prompt"),
+      wire("size"),
+      ...(niji ? [] : [wire("quality")]),
+      ...(hdSupported ? [wire("hd", "hd", "boolean")] : []),
+      wire("raw", "raw", "boolean"),
+      wire("negative_prompt"),
+      { name: "image", path: "image", type: "string", format: "uri-or-data-image" },
+      { name: "images", path: "images", type: "array", itemsFormat: "uri-or-data-image" },
+    ],
+  };
+}
+
+/**
+ * Kling（`kling-*`）的兼容计划。
+ *
+ * 参考图只能落到首帧 / 尾帧字段：通用 `image` / `reference_images` 会被上游按
+ * 「该模型不接受参考图」拒掉。v3.0 的时长在纬线通道固定 10 秒，不提供 5 秒档。
+ */
+function klingPlan(modelId: string): KnowledgePlan {
+  const id = modelId.toLowerCase();
+  const motionControl = /motion[-_]?control/.test(id);
+  const v4 = /^kling-v4(?:\.0)?(?:$|-)/.test(id);
+  const v4Flash = /^kling-v4\.0-flash(?:$|-)/.test(id);
+  const v3 = /^kling-v3(?:\.0)?(?:$|-)/.test(id);
+  const lastFrame = (v3 || v4) && !v4Flash && !motionControl;
+  const frameSlots = lastFrame ? 2 : 1;
+
+  return {
+    modalities: ["video"],
+    description: lastFrame
+      ? "Kling 视频生成：首帧 / 尾帧走 first_frame_url / last_frame_url，分辨率固定 720p。"
+      : "Kling 视频生成：首帧走 first_frame_url，分辨率固定 720p。",
+    imageInput: { min: 0, max: frameSlots, multiple: frameSlots > 1 },
+    textRequired: true,
+    endpointPath: VIDEO_ENDPOINT,
+    uiParameters: [
+      promptParameter(),
+      ...(v3
+        ? [enumParameter("duration_seconds", "时长（秒）", ["10"], "10")]
+        : motionControl
+          ? []
+          : [enumParameter("duration_seconds", "时长（秒）", KLING_SECONDS, "5")]),
+      enumParameter("aspect_ratio", "画面比例", KLING_ASPECT_RATIOS, "16:9"),
+      ...(motionControl
+        ? [
+            enumParameter("orientation", "画面方向", ["FULL", "HALF"], "FULL"),
+            booleanParameter("keep_sound", "保留原声", true),
+          ]
+        : []),
+    ],
+    wireParameters: [
+      wire("prompt"),
+      v3
+        ? { name: "duration_seconds", path: "duration_seconds", type: "number", fixed: 10 }
+        : motionControl
+          ? { name: "duration_seconds", path: "duration_seconds", type: "number", default: 5 }
+          : wire("duration_seconds", "duration_seconds", "number"),
+      wire("aspect_ratio"),
+      { name: "resolution", path: "resolution", type: "string", fixed: KLING_RESOLUTION },
+      ...(motionControl ? [wire("orientation"), wire("keep_sound", "keep_sound", "boolean")] : []),
+      {
+        name: "first_frame_url",
+        path: "first_frame_url",
+        type: "string",
+        format: "public-http-url",
+      },
+      ...(lastFrame
+        ? [
+            {
+              name: "last_frame_url",
+              path: "last_frame_url",
+              type: "string" as const,
+              format: "public-http-url",
+            },
+          ]
+        : []),
+      ...(motionControl
+        ? [
+            {
+              name: "referenceVideos",
+              path: "referenceVideos",
+              type: "array" as const,
+              itemsFormat: "public-http-url",
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+/**
  * 顺序敏感：先精确 id，再 id 族前缀。前缀一律锚定 `^`，避免 `sora` 之类短词在别家
  * 名字中间命中。
  */
@@ -211,12 +383,7 @@ const KNOWLEDGE_ENTRIES: KnowledgeEntry[] = [
   {
     name: "kling",
     match: (id) => /^kling/i.test(id),
-    plan: () =>
-      conservativePlan({
-        modalities: ["video"],
-        description: "Kling 视频生成，默认使用中转站的 /v1/videos 兼容端点。",
-        endpointPath: VIDEO_ENDPOINT,
-      }),
+    plan: klingPlan,
   },
   {
     name: "veo",
@@ -298,6 +465,13 @@ const KNOWLEDGE_ENTRIES: KnowledgeEntry[] = [
         description: "Hunyuan Image 图像生成，默认使用中转站的图像兼容端点。",
         endpointPath: IMAGE_ENDPOINT,
       }),
+  },
+  {
+    name: "midjourney-stable",
+    // `mj-v82` 是「v8.2 高速」，走的是 resolution（1K/2K）而不是 hd，不能套稳定版
+    // 的 size + hd；它交给下面的保守计划，沿用 Midjourney 端点 + 通用补参。
+    match: (id) => /^mj[_-]/i.test(id) && !/^mj-v82$/i.test(id),
+    plan: midjourneyStablePlan,
   },
   {
     name: "midjourney",

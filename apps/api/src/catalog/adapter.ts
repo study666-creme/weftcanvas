@@ -270,10 +270,7 @@ export class WeftcanvasCatalogAdapter {
     if (this.snapshot?.etag && canRevalidateSnapshot)
       headers.set("If-None-Match", this.snapshot.etag);
     const [sourceResult, inventoryResult] = await Promise.allSettled([
-      this.fetcher(this.options.sourceUrl!, {
-        headers,
-        signal: AbortSignal.timeout(this.requestTimeoutMs),
-      }),
+      this.fetchSourceCatalog(headers),
       this.options.videoInventoryUrl
         ? this.fetchVideoAvailability(checkedAt)
         : Promise.resolve(undefined),
@@ -287,9 +284,9 @@ export class WeftcanvasCatalogAdapter {
     if (sourceResult.status === "rejected") {
       failures.push(sourceResult.reason);
     } else {
-      const response = sourceResult.value;
+      const source = sourceResult.value;
       try {
-        if (response.status === 304) {
+        if (source.status === 304) {
           if (
             !this.snapshot ||
             !canRevalidateSnapshot ||
@@ -304,18 +301,16 @@ export class WeftcanvasCatalogAdapter {
               expiresAt: new Date(checkedAt + this.maxQuoteAgeMs).toISOString(),
               quoteAvailable: true,
             },
-            etag: response.headers.get("etag") ?? this.snapshot.etag,
+            etag: source.etag ?? this.snapshot.etag,
             validatedAt: checkedAt,
           };
         } else {
-          if (!response.ok) throw new Error(`Catalog request failed with ${response.status}`);
-          const etag = response.headers.get("etag") ?? undefined;
-          refreshed = normalizeSourceCatalog(await response.json(), {
+          refreshed = normalizeSourceCatalog(JSON.parse(source.text), {
             validatedAt: checkedAt,
             maxQuoteAgeMs: this.maxQuoteAgeMs,
             includeKnownModels: this.options.includeKnownModels,
             ...(this.options.overlay ? { overlay: this.options.overlay } : {}),
-            ...(etag ? { etag } : {}),
+            ...(source.etag ? { etag: source.etag } : {}),
           });
         }
       } catch (cause) {
@@ -340,16 +335,51 @@ export class WeftcanvasCatalogAdapter {
     await this.options.store.save(refreshed);
   }
 
-  private async fetchVideoAvailability(validatedAt: number) {
-    const response = await this.inventoryFetcher(this.options.videoInventoryUrl!, {
-      headers: { Accept: "application/json", "Cache-Control": "no-cache" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(this.requestTimeoutMs),
-    });
-    if (response.status !== 200) {
-      throw new Error(`Video inventory request failed with ${response.status}`);
+  /**
+   * 一次抖动不该让整次目录刷新失败（失败会把 5 分钟退避打开，视频准入清单跟着
+   * 一起变旧）。这里只重试一次，且每次都用全新的请求与全新的 AbortSignal：
+   * 复用一个已经被超时中断的 Response 永远读不出 body。
+   */
+  private async withFetchRetry<T>(label: string, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (cause) {
+      console.warn(`Catalog ${label} retry after failure`, cause);
+      return work();
     }
-    const inventory = hostedModelInventorySchema.parse(await response.json());
+  }
+
+  private async fetchSourceCatalog(headers: Headers) {
+    return this.withFetchRetry("source", async () => {
+      const response = await this.fetcher(this.options.sourceUrl!, {
+        headers,
+        signal: AbortSignal.timeout(this.requestTimeoutMs),
+      });
+      if (response.status === 304) {
+        return { status: 304, etag: response.headers.get("etag") ?? undefined, text: "" };
+      }
+      if (!response.ok) throw new Error(`Catalog request failed with ${response.status}`);
+      const etag = response.headers.get("etag") ?? undefined;
+      // 先把 body 读成 text 再解析：undici 在超时中断之后对同一个 Response 调
+      // .json() 会抛 “Body is unusable: Body has already been read”，这句会把
+      // 真正的超时/连接中断掩盖成“重复读取”，也让重试无从判断。
+      const text = await response.text();
+      return { status: response.status, etag, text };
+    });
+  }
+
+  private async fetchVideoAvailability(validatedAt: number) {
+    const inventory = await this.withFetchRetry("video inventory", async () => {
+      const response = await this.inventoryFetcher(this.options.videoInventoryUrl!, {
+        headers: { Accept: "application/json", "Cache-Control": "no-cache" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(this.requestTimeoutMs),
+      });
+      if (response.status !== 200) {
+        throw new Error(`Video inventory request failed with ${response.status}`);
+      }
+      return hostedModelInventorySchema.parse(JSON.parse(await response.text()));
+    });
     const videoModels = inventory.models.filter((model) => model.modality === "video");
     // 执行器目录已经把「没有可用渠道」的视频挡掉了，所以这里的可执行清单就是
     // 视频准入白名单（见 video-executability.ts 的说明）。

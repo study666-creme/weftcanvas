@@ -1,8 +1,5 @@
 import type { CanvasNodeKind, DirectorStageCapture } from "@weftcanvas/contracts";
 import {
-  applyNodeChanges,
-  Background,
-  BackgroundVariant,
   PanOnScrollMode,
   ReactFlow,
   SelectionMode,
@@ -44,6 +41,8 @@ import { useProjectPersistence } from "../hooks/use-project-persistence";
 import { useSpacePan } from "../hooks/use-space-pan";
 import { useTouchCanvasNavigation } from "../hooks/use-touch-canvas-navigation";
 import { MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM } from "../lib/canvas-viewport";
+import { thumbLodLevelForZoom } from "../lib/local-media-thumb";
+import { bodyDropPort, createLiveEdges } from "../lib/canvas-live-edges";
 import { setCanvasConnectionDragging } from "../lib/canvas-connection-state";
 import { connectionPolicyAllows } from "../lib/canvas-connection-rules";
 import { takeCanvasAssetDrag } from "../lib/canvas-asset-drag";
@@ -90,13 +89,12 @@ import { ActivityPanel } from "./activity-panel";
 import { CanvasControlBridge } from "./canvas-control-bridge";
 import { PointerFeedback } from "./pointer-feedback";
 import { BottomToolbar } from "./bottom-toolbar";
-import { CanvasZoomDotGrid } from "./canvas-background";
+import { CanvasOrbitChart, CanvasRegistrationGrid, CanvasZoomDotGrid } from "./canvas-background";
 import { CanvasClearDialog } from "./canvas-clear-dialog";
 import { CanvasContextMenu, type CanvasMenuState } from "./canvas-context-menu";
 import { CanvasGroupsLayer } from "./canvas-groups-layer";
 import { CanvasMiniMap } from "./canvas-mini-map";
 import { CanvasNodePresence } from "./canvas-node-presence";
-import { EmptyCanvasHint } from "./empty-canvas-hint";
 import {
   CanvasEdgeRuntimeContext,
   CanvasNodeRuntimeContext,
@@ -136,6 +134,9 @@ const zoomActivationKeyCode = ["Control", "Meta"];
 const panActivationKeyCode = "Space";
 const VIEWPORT_COMMIT_DEBOUNCE_MS = 150;
 const MAX_ENDPOINT_ENERGY_EDGES = 12;
+/* 多巴胺档的糖果粒子常驻流动：四条 path 乘以边数，超过 24 条就退回「选中才动」，
+   免得大画布上几十条边同时跑 dashoffset 动画。流光档保持原样（不常驻）。 */
+const MAX_DOPAMINE_AMBIENT_EDGES = 24;
 const proOptions = { hideAttribution: true };
 
 function readPersistedMiniMapOpen() {
@@ -251,11 +252,13 @@ const ProjectAssetPanel = lazy(async () => ({
 export function CanvasWorkspace({
   theme,
   onToggleTheme,
+  onReturnHome,
   booting = false,
   onReady,
 }: {
   theme: ThemeMode;
   onToggleTheme: () => void;
+  onReturnHome?: () => void;
   booting?: boolean;
   onReady?: () => void;
 }) {
@@ -287,6 +290,7 @@ export function CanvasWorkspace({
   const refreshLoadedCatalogs = useGenerationStore((state) => state.refreshLoadedCatalogs);
   const clearGenerationRuntime = useGenerationStore((state) => state.clearRuntime);
   const canvasBackgroundStyle = useUiPreferencesStore((state) => state.canvasBackgroundStyle);
+  const edgeFlowStyle = useUiPreferencesStore((state) => state.edgeFlowStyle);
   const [menu, setMenu] = useState<CanvasMenuState | null>(null);
   const [pendingConnectionCreate, setPendingConnectionCreate] =
     useState<PendingConnectionCreate | null>(null);
@@ -338,8 +342,7 @@ export function CanvasWorkspace({
   const flowShellRef = useRef<HTMLDivElement>(null);
   const nodeDraggingRef = useRef(false);
   const dragNodeElementsRef = useRef(new Map<string, HTMLElement>());
-  const liveNodePositionChangesRef = useRef(new Map<string, CanvasNodePositionChange>());
-  const liveNodePositionFrameRef = useRef<number | null>(null);
+  const [liveEdges] = useState(createLiveEdges);
   const wheelResizeRef = useRef<{ nodeId: string | null; timer: number | null }>({
     nodeId: null,
     timer: null,
@@ -360,7 +363,7 @@ export function CanvasWorkspace({
   const directorInitialPacket = useDirectorStageLaunchStore((state) => state.initialPacket);
   const openDirector = useDirectorStageLaunchStore((state) => state.openStandalone);
   const closeDirector = useDirectorStageLaunchStore((state) => state.close);
-  useSpacePan(workspaceRef);
+  useSpacePan(workspaceRef, panMode);
   const marqueeActive = useStore((state) => state.userSelectionActive);
   const {
     screenToFlowPosition,
@@ -371,21 +374,19 @@ export function CanvasWorkspace({
   useEffect(() => {
     pruneAgentLinks(projectId, new Set(nodes.map((node) => node.id)));
   }, [nodes, projectId, pruneAgentLinks]);
-  const incidentNodeIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const edge of edges) {
-      ids.add(edge.source);
-      ids.add(edge.target);
-    }
-    return ids;
-  }, [edges]);
-  const setNodeDragging = useCallback((dragging: boolean) => {
-    nodeDraggingRef.current = dragging;
-    // 拖拽结束后释放 DOM 缓存，避免长期持有已卸载节点的元素引用。
-    if (!dragging) dragNodeElementsRef.current.clear();
-    workspaceRef.current?.classList.toggle("is-node-dragging", dragging);
-    document.body.classList.toggle("is-canvas-node-dragging", dragging);
-  }, []);
+  const setNodeDragging = useCallback(
+    (dragging: boolean) => {
+      nodeDraggingRef.current = dragging;
+      // 拖拽结束后释放 DOM 缓存，避免长期持有已卸载节点的元素引用。
+      if (!dragging) {
+        dragNodeElementsRef.current.clear();
+        liveEdges.reset();
+      }
+      workspaceRef.current?.classList.toggle("is-node-dragging", dragging);
+      document.body.classList.toggle("is-canvas-node-dragging", dragging);
+    },
+    [liveEdges],
+  );
   // 多选拖拽时每帧都要写多个节点的 transform，逐帧 querySelector 会随选中数量线性变慢。
   // 缓存后只在元素失效（虚拟化卸载/重建）时才重新查询。
   const resolveDragNodeElement = useCallback((id: string) => {
@@ -399,17 +400,6 @@ export function CanvasWorkspace({
     else dragNodeElementsRef.current.delete(id);
     return element;
   }, []);
-  const flushLiveNodePositions = useCallback(() => {
-    if (liveNodePositionFrameRef.current !== null) {
-      window.cancelAnimationFrame(liveNodePositionFrameRef.current);
-      liveNodePositionFrameRef.current = null;
-    }
-    if (!liveNodePositionChangesRef.current.size) return;
-    const changes = [...liveNodePositionChangesRef.current.values()];
-    liveNodePositionChangesRef.current.clear();
-    const state = flowStore.getState();
-    state.setNodes(applyNodeChanges(changes, state.nodes));
-  }, [flowStore]);
   const handleEdgesChange = useCallback(
     (changes: EdgeChange<WeftcanvasEdge>[]) => {
       if (changes.length) onEdgesChange(changes);
@@ -428,8 +418,6 @@ export function CanvasWorkspace({
 
       const state = flowStore.getState();
       for (const change of changes as CanvasNodePositionChange[]) {
-        if (incidentNodeIds.has(change.id))
-          liveNodePositionChangesRef.current.set(change.id, change);
         const position = change.positionAbsolute ?? change.position;
         if (!position) continue;
         const internalNode = state.nodeLookup.get(change.id);
@@ -442,17 +430,20 @@ export function CanvasWorkspace({
             ? 0
             : internalNode.internals.positionAbsolute.y - internalNode.position.y;
         const element = resolveDragNodeElement(change.id);
+        if (internalNode) {
+          const origin = internalNode.internals.positionAbsolute;
+          liveEdges.move(
+            change.id,
+            position.x + offsetX - origin.x,
+            position.y + offsetY - origin.y,
+          );
+        }
         if (element)
           element.style.transform = `translate3d(${position.x + offsetX}px, ${position.y + offsetY}px, 0)`;
       }
-      if (liveNodePositionChangesRef.current.size && liveNodePositionFrameRef.current === null) {
-        liveNodePositionFrameRef.current = window.requestAnimationFrame(() => {
-          liveNodePositionFrameRef.current = null;
-          flushLiveNodePositions();
-        });
-      }
+      liveEdges.paint();
     },
-    [flowStore, flushLiveNodePositions, incidentNodeIds, onNodesChange],
+    [flowStore, liveEdges, onNodesChange, resolveDragNodeElement],
   );
   const finishNodeDragForTouchNavigation = useCallback(() => {
     nodeGroupMembershipDragRef.current = null;
@@ -521,12 +512,6 @@ export function CanvasWorkspace({
     () =>
       ({
         "--wc-canvas-zoom": viewport.zoom.toFixed(3),
-        "--wc-canvas-grid-opacity": String(
-          Math.max(0.14, Math.min(0.42, 0.2 + viewport.zoom * 0.12)),
-        ),
-        "--wc-canvas-grid-heavy-opacity": String(
-          Math.max(0.1, Math.min(0.34, 0.16 + viewport.zoom * 0.08)),
-        ),
       }) as CSSProperties,
     [viewport.zoom],
   );
@@ -540,9 +525,12 @@ export function CanvasWorkspace({
     };
   }, [nodes]);
   const overviewZoom = viewport.zoom < 0.62;
+  const mediaLod = thumbLodLevelForZoom(viewport.zoom);
   const endpointEnergyEdgeIds = useMemo(() => {
     const ids = new Set<string>();
-    if (!selectedNodeIds.size) return ids;
+    // A mass selection has no single route to trace. Avoid a misleading
+    // animated subset (and its per-frame SVG paint) on a large graph.
+    if (!selectedNodeIds.size || selectedNodeIds.size > MAX_ENDPOINT_ENERGY_EDGES) return ids;
     for (const edge of edges) {
       if (!selectedNodeIds.has(edge.source) && !selectedNodeIds.has(edge.target)) continue;
       ids.add(edge.id);
@@ -550,7 +538,16 @@ export function CanvasWorkspace({
     }
     return ids;
   }, [edges, selectedNodeIds]);
-  const ambientEnergyEdgeIds = useMemo(() => new Set<string>(), []);
+  const ambientEnergyEdgeIds = useMemo(() => {
+    // 仅在小画布保留彗尾或多巴胺的背景运动；
+    // 流光/星点仍是「选中或端点激活才流动」，与改造前一致。
+    const limit =
+      edgeFlowStyle === "orbit" ? 8 : edgeFlowStyle === "dopamine" ? MAX_DOPAMINE_AMBIENT_EDGES : 0;
+    if (edges.length > limit) {
+      return new Set<string>();
+    }
+    return new Set(edges.map((edge) => edge.id));
+  }, [edges, edgeFlowStyle]);
   const nodeRuntimeContext = useMemo<CanvasNodeRuntimeContextValue>(
     () => ({
       overviewZoom,
@@ -558,17 +555,17 @@ export function CanvasWorkspace({
       multipleSelectionActive,
       projectId,
       cloudLinked,
-      // 只保留 2 位小数：跨档（0.45/0.22）才变化，平移/微缩放不触发节点重渲染。
-      canvasZoom: Math.round(viewport.zoom * 100) / 100,
+      mediaLod,
     }),
-    [cloudLinked, marqueeActive, multipleSelectionActive, overviewZoom, projectId, viewport.zoom],
+    [cloudLinked, marqueeActive, multipleSelectionActive, overviewZoom, projectId, mediaLod],
   );
   const edgeRuntimeContext = useMemo<CanvasEdgeRuntimeContextValue>(
     () => ({
+      live: liveEdges,
       endpointEnergyEdgeIds,
       ambientEnergyEdgeIds,
     }),
-    [ambientEnergyEdgeIds, endpointEnergyEdgeIds],
+    [ambientEnergyEdgeIds, endpointEnergyEdgeIds, liveEdges],
   );
 
   useEffect(() => {
@@ -587,12 +584,9 @@ export function CanvasWorkspace({
       window.removeEventListener("blur", abortDragging);
       nodeDraggingRef.current = false;
       document.body.classList.remove("is-canvas-node-dragging");
-      if (liveNodePositionFrameRef.current !== null)
-        window.cancelAnimationFrame(liveNodePositionFrameRef.current);
-      liveNodePositionFrameRef.current = null;
-      liveNodePositionChangesRef.current.clear();
+      liveEdges.reset();
     };
-  }, [commitTransaction, setNodeDragging]);
+  }, [commitTransaction, setNodeDragging, liveEdges]);
 
   const commitPendingViewport = useCallback(() => {
     if (viewportCommitTimerRef.current !== null) {
@@ -605,7 +599,8 @@ export function CanvasWorkspace({
   }, [setStoredViewport]);
 
   const schedulePendingViewportCommit = useCallback(() => {
-    if (viewportCommitTimerRef.current !== null) return;
+    if (viewportCommitTimerRef.current !== null)
+      window.clearTimeout(viewportCommitTimerRef.current);
     // 滚轮每帧只更新 XYFlow 瞬时视口并记录在 ref；Canvas store 与持久化
     // 在 onMoveEnd 或 150ms 有界 debounce 后只提交一次。
     viewportCommitTimerRef.current = window.setTimeout(() => {
@@ -756,6 +751,7 @@ export function CanvasWorkspace({
   }, []);
 
   const clearBodyConnectionCandidate = useCallback(() => {
+    liveEdges.snap.setState(null, true);
     const active = bodyConnectionDragRef.current;
     active?.candidateElement?.classList.remove("is-connection-drop-target");
     active?.candidateElement?.removeAttribute("data-connection-drop-side");
@@ -763,7 +759,7 @@ export function CanvasWorkspace({
       active.candidateConnection = null;
       active.candidateElement = null;
     }
-  }, []);
+  }, [liveEdges]);
 
   const updateBodyConnectionCandidate = useCallback(
     (point: XYPosition) => {
@@ -782,14 +778,21 @@ export function CanvasWorkspace({
         hitNodeId,
         useCanvasStore.getState().edges,
       );
-      if (!connection) return;
+      if (!connection || !isValidCanvasConnection(connection)) return;
 
       active.candidateConnection = connection;
       active.candidateElement = nodeElement;
+      liveEdges.snap.setState(
+        bodyDropPort(
+          flowStore.getState().nodeLookup.get(hitNodeId),
+          active.handleType === "source" ? "target" : "source",
+        ),
+        true,
+      );
       nodeElement.classList.add("is-connection-drop-target");
       nodeElement.dataset.connectionDropSide = active.handleType === "source" ? "left" : "right";
     },
-    [clearBodyConnectionCandidate],
+    [clearBodyConnectionCandidate, liveEdges, flowStore],
   );
 
   const trackBodyConnectionPointer = useCallback(
@@ -1092,7 +1095,6 @@ export function CanvasWorkspace({
 
   const handleNodeDragStop = useCallback<OnNodeDrag<WeftcanvasNode>>(
     (event, node) => {
-      flushLiveNodePositions();
       const drag = nodeGroupMembershipDragRef.current;
       if (drag?.draggedId === node.id) {
         const width = node.measured?.width ?? node.width ?? 280;
@@ -1132,13 +1134,7 @@ export function CanvasWorkspace({
       const point = dragEventPoint(event);
       if (point && agentDropTargetAt(point)) linkNodeToAgent(node.id);
     },
-    [
-      agentDropTargetAt,
-      commitTransaction,
-      flushLiveNodePositions,
-      linkNodeToAgent,
-      setNodeDragging,
-    ],
+    [agentDropTargetAt, commitTransaction, linkNodeToAgent, setNodeDragging],
   );
 
   const handleSelectionDragStart = useCallback(() => {
@@ -1147,10 +1143,9 @@ export function CanvasWorkspace({
   }, [beginTransaction, setNodeDragging]);
 
   const handleSelectionDragStop = useCallback(() => {
-    flushLiveNodePositions();
     setNodeDragging(false);
     commitTransaction();
-  }, [commitTransaction, flushLiveNodePositions, setNodeDragging]);
+  }, [commitTransaction, setNodeDragging]);
 
   const openNodeMenu = useCallback<NodeMouseHandler<WeftcanvasNode>>(
     (event, node) => {
@@ -1434,6 +1429,9 @@ export function CanvasWorkspace({
             return;
           }
           insertResourceAsset(asset, anchor);
+          // 从资源抽屉/卡片库拖出来的：落点即完成，抽屉自动收起，
+          // 不再压在刚落下的节点上（以前的"拖完还得手动关"）。
+          if (dragPayload.origin) closeResource();
           showToast("已加入画布", "success");
         } catch {
           showToast("加入画布失败，请稍后再试", "error");
@@ -1445,7 +1443,7 @@ export function CanvasWorkspace({
       const position = screenToFlowPosition({ x: event.clientX, y: event.clientY });
       await ingestFiles(files, position);
     },
-    [ingestFiles, insertResourceAsset, screenToFlowPosition, showToast],
+    [closeResource, ingestFiles, insertResourceAsset, screenToFlowPosition, showToast],
   );
 
   const handleToggleResource = useCallback(() => {
@@ -1565,7 +1563,9 @@ export function CanvasWorkspace({
     const onMouseMove = (event: MouseEvent) => {
       const next = {
         top: event.clientY <= band,
-        left: event.clientX <= band,
+        left:
+          event.clientX <= band ||
+          (event.target instanceof Element && !!event.target.closest(".wc-create-rail")),
         bottom: event.clientY >= window.innerHeight - band,
       };
       setFocusReveal((prev) =>
@@ -1593,6 +1593,7 @@ export function CanvasWorkspace({
   return (
     <main
       ref={workspaceRef}
+      data-director-open={directorOpen || undefined}
       className={`wc-workspace ${panMode ? "is-space-pan" : ""} ${overviewZoom ? "is-overview-zoom" : ""} ${agentOpen ? "is-agent-open" : ""} ${dense ? "is-dense" : ""} ${focusActive ? "is-focus" : ""} ${focusActive && focusReveal.top ? "is-focus-reveal-top" : ""} ${focusActive && focusReveal.left ? "is-focus-reveal-left" : ""} ${focusActive && focusReveal.bottom ? "is-focus-reveal-bottom" : ""}`}
       aria-hidden={booting ? "true" : undefined}
     >
@@ -1612,7 +1613,7 @@ export function CanvasWorkspace({
       ) : null}
       {!agentOpen ? <StorageTipBanner /> : null}
       <AgentCompanion open={agentOpen} onToggle={handleToggleAgent} />
-      <ProjectSidebar />
+      <ProjectSidebar onReturnHome={onReturnHome} />
       {/* Agent 引用口是画布之上的固定浮层：不进项目文档、撤销栈和 Agent 画布摘要，
           也不跟着平移/缩放重算位置。它挂在抽屉左缘那一列（不是画布里），
           贴着面板走，和节点加号贴着节点边缘同一套落位逻辑。 */}
@@ -1715,30 +1716,17 @@ export function CanvasWorkspace({
               proOptions={proOptions}
             >
               <CanvasNodePresence />
-              {canvasBackgroundStyle === "zoom-dots" ? (
+              {canvasBackgroundStyle === "orbit" ? (
+                <CanvasOrbitChart />
+              ) : canvasBackgroundStyle === "zoom-dots" ? (
                 <CanvasZoomDotGrid />
               ) : canvasBackgroundStyle === "starfield" ? (
                 <CanvasStarfield />
               ) : canvasBackgroundStyle === "water" ? (
                 <CanvasWaterSurface />
-              ) : (
-                <>
-                  <Background
-                    id="canvas-dot-field"
-                    variant={BackgroundVariant.Lines}
-                    gap={theme === "light" ? 32 : 30}
-                    size={1}
-                    color={theme === "light" ? "#c7ccc7" : "#252826"}
-                  />
-                  <Background
-                    id="canvas-dot-depth"
-                    variant={BackgroundVariant.Dots}
-                    gap={theme === "light" ? 128 : 120}
-                    size={theme === "light" ? 1.3 : 1.45}
-                    color={theme === "light" ? "#a9b0aa" : "#343a36"}
-                  />
-                </>
-              )}
+              ) : canvasBackgroundStyle === "layered-grid" ? (
+                <CanvasRegistrationGrid />
+              ) : null}
               <CanvasGroupsLayer />
               <CanvasSelectionToolbar />
               {!marqueeActive && soleSelectedNode?.data.kind === "config" ? (
@@ -1775,7 +1763,6 @@ export function CanvasWorkspace({
               />
               <ZoomControl miniMapOpen={miniMapOpen} onToggleMiniMap={handleToggleMiniMap} />
             </ReactFlow>
-            <EmptyCanvasHint />
             {/* 自绘光标已上提为 App 顶层全局挂载（全路由共享一个实例，
             切路由不重挂）；空格平移手势经 cursor-interaction-store 传入。 */}
           </CanvasEdgeRuntimeContext.Provider>

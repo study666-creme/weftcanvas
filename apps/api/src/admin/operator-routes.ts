@@ -18,11 +18,17 @@ import {
   type AnnouncementCollection,
 } from "../announcements/store.js";
 import { modelOverridesSchema, type ModelOverrides } from "../catalog/overrides.js";
+import {
+  mergeSiteChanges,
+  recordCatalogChanges,
+  type SiteChangeStore,
+} from "../site-changes/store.js";
 import { toPublicCatalogView } from "../catalog/public-view.js";
 import { ADMIN_THEME_BOOT_JS, ADMIN_THEME_CSS } from "../ops/admin-theme.js";
 import { errorResponse } from "../http/errors.js";
 import { readJsonBody } from "../http/json-body.js";
 import { CANVAS_OPS_ADMIN_PAGE } from "../ops/admin-page.js";
+import type { UpstreamKeyStore } from "./upstream-key-store.js";
 
 /**
  * Self-contained operator page for the override API. It is served by the API
@@ -307,6 +313,59 @@ export function withModelHealth(
   });
 }
 
+/**
+ * 解析运营提交的上游令牌改动。
+ *
+ * 语义必须和 provider 侧完全一致，否则「清空一行」在两边含义不同：
+ * - 非空字符串 → 设置这把 key；
+ * - null / 空串 → 取消该模型的覆盖，回落到全站默认；
+ * - 键不存在 → 不动（后台只提交改动过的行）。
+ *
+ * 只做形态校验，不校验 key 是否有效——有效性由 provider 的 /probe 回答。
+ */
+function parseUpstreamKeyPatch(
+  body: unknown,
+): Record<string, { key: string; note?: string } | null> | Response {
+  const raw =
+    body && typeof body === "object" && "models" in (body as Record<string, unknown>)
+      ? (body as { models: unknown }).models
+      : body;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return Response.json(
+      {
+        ok: false,
+        error: { code: "INVALID_UPSTREAM_KEYS", message: "请求体必须是 { models: {...} }" },
+      },
+      { status: 422 },
+    );
+  }
+  const patch: Record<string, { key: string; note?: string } | null> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    const modelId = id.trim();
+    if (!modelId) continue;
+    if (value === null || value === undefined || value === "") {
+      patch[modelId] = null;
+      continue;
+    }
+    const key =
+      typeof value === "string"
+        ? value.trim()
+        : typeof (value as { key?: unknown })?.key === "string"
+          ? String((value as { key: string }).key).trim()
+          : "";
+    if (!key) {
+      patch[modelId] = null;
+      continue;
+    }
+    const note =
+      typeof (value as { note?: unknown })?.note === "string"
+        ? String((value as { note: string }).note).trim()
+        : "";
+    patch[modelId] = note ? { key, note } : { key };
+  }
+  return patch;
+}
+
 export function modelOverrideAdminRows(
   models: readonly PublicModel[],
   overrides: ModelOverrides,
@@ -374,6 +433,7 @@ type ModelHealthProvider = { get(): Promise<Map<string, ModelHealth>> };
 type CanvasOpsService = {
   overview(): Promise<unknown>;
   recentJobs(status: string, limit: number): Promise<unknown>;
+  hostedJobs(status: string, limit: number): Promise<unknown>;
   users(query: string, limit: number): Promise<unknown>;
 };
 
@@ -408,14 +468,22 @@ type ModelOverrideAdminRow = {
 };
 
 export type OperatorRouteDependencies = {
+  hasGalleryReview?: boolean;
   catalogAdapter: OperatorCatalog;
   modelOverrides?: ModelOverridesStore;
   modelOverridesAdminSecret?: string;
   modelHealth?: ModelHealthProvider;
   announcements?: AnnouncementsStore;
   announcementsAdminSecret?: string;
+  /** 画布站内变动的时间线存储（模型/价格 diff + 公告合并）。 */
+  siteChanges?: SiteChangeStore;
   ops?: CanvasOpsService;
   opsAdminSecret?: string;
+  /**
+   * 上游模型令牌的配置面（代理到 provider 后台）。缺省时相关端点整体 404：
+   * 没有上游运营密钥就没有任何东西可代理。
+   */
+  upstreamKeys?: UpstreamKeyStore;
 };
 
 /**
@@ -431,8 +499,10 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDependencie
     modelHealth,
     announcements,
     announcementsAdminSecret,
+    siteChanges,
     ops,
     opsAdminSecret,
+    upstreamKeys,
   } = deps;
 
   app.get("/api/v1/model-catalog", async (context) => {
@@ -544,6 +614,70 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDependencie
     return context.body(MODEL_OVERRIDES_ADMIN_PAGE);
   });
 
+  // 上游模型令牌（key）配置：画布只做服务端转发，令牌由 provider 保存和使用。
+  // 浏览器拿到的是「是否已配置 + 末四位」，明文既不下发、也不落库。
+  const requireUpstreamKeyAdmin = (context: {
+    req: { header(name: string): string | undefined };
+  }) => Boolean(upstreamKeys) && context.req.header("x-canvas-ops-secret") === opsAdminSecret;
+
+  app.get("/api/v1/admin/upstream-keys", async (context) => {
+    if (!requireUpstreamKeyAdmin(context)) return context.notFound();
+    context.header("Cache-Control", "no-store");
+    try {
+      return context.json({ ok: true, data: await upstreamKeys!.load() });
+    } catch (error) {
+      return errorResponse(
+        context,
+        503,
+        "UPSTREAM_ADMIN_UNAVAILABLE",
+        error instanceof Error ? error.message : "上游后台不可用",
+      );
+    }
+  });
+
+  app.put("/api/v1/admin/upstream-keys", async (context) => {
+    if (!requireUpstreamKeyAdmin(context)) return context.notFound();
+    const body = await readJsonBody(context);
+    if (body instanceof Response) return body;
+    const patch = parseUpstreamKeyPatch(body);
+    if (patch instanceof Response) return patch;
+    context.header("Cache-Control", "no-store");
+    try {
+      return context.json({ ok: true, data: await upstreamKeys!.save(patch) });
+    } catch (error) {
+      return errorResponse(
+        context,
+        503,
+        "UPSTREAM_ADMIN_UNAVAILABLE",
+        error instanceof Error ? error.message : "上游后台不可用",
+      );
+    }
+  });
+
+  // 连通性自检：只问上游「这把 key 能看到哪些模型」，不落任何状态。
+  app.post("/api/v1/admin/upstream-keys/probe", async (context) => {
+    if (!requireUpstreamKeyAdmin(context)) return context.notFound();
+    const body = await readJsonBody(context);
+    if (body instanceof Response) return body;
+    const model =
+      body && typeof body === "object" && typeof (body as { model?: unknown }).model === "string"
+        ? (body as { model: string }).model.trim()
+        : "";
+    if (!model)
+      return errorResponse(context, 422, "INVALID_UPSTREAM_KEY_PROBE", "缺少要自检的模型");
+    context.header("Cache-Control", "no-store");
+    try {
+      return context.json({ ok: true, data: await upstreamKeys!.probe(model) });
+    } catch (error) {
+      return errorResponse(
+        context,
+        503,
+        "UPSTREAM_ADMIN_UNAVAILABLE",
+        error instanceof Error ? error.message : "上游后台不可用",
+      );
+    }
+  });
+
   // 站点公告：运营在后台维护，画布前端匿名读取。启用 / 定时发布 / 过期都在
   // 读取时现算，保存即生效，不需要定时任务；写用运营密钥（与后台同一把，
   // 缺省已回落到模型密钥），没配密钥时管理面整体 404。
@@ -562,6 +696,33 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDependencie
         data: { items: publicAnnouncements(collection) },
       }),
     );
+  });
+
+  /**
+   * 画布站内变动：模型上下架 / 调价 + 站点公告的时间线。
+   *
+   * 每次读都先与上一份快照 diff 再落盘，所以即使没人打开面板，变更也不会丢；
+   * 首次运行只写快照（不把整个目录刷成"新上架"）。匿名可读，内容与访客无关，
+   * 但会随目录/公告即时变化，所以显式 no-store，交给前端按分钟轮询。
+   */
+  app.get("/api/v1/site-changes", async (context) => {
+    if (!siteChanges) return context.notFound();
+    const [catalog, collection] = await Promise.all([
+      catalogAdapter.getCatalog(),
+      announcements ? announcements.load() : Promise.resolve(EMPTY_ANNOUNCEMENTS),
+    ]);
+    const state = await recordCatalogChanges(siteChanges, toPublicCatalogView(catalog));
+    const entries = mergeSiteChanges(state, publicAnnouncements(collection));
+    context.header("Cache-Control", "no-store");
+    return context.json({
+      ok: true,
+      data: {
+        entries,
+        catalogVersion: state.catalogVersion,
+        pricingVersion: state.pricingVersion,
+        capturedAt: state.capturedAt,
+      },
+    });
   });
 
   app.get("/api/v1/admin/announcements", async (context) => {
@@ -603,6 +764,19 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDependencie
     });
   });
 
+  // 托管生成任务：画布上用户看到的「任务记录」就是这些。画布任务号 → 上游任务号
+  // → 结算回执，客服靠这几列去中继站后台核对成败与是否该补积分。
+  app.get("/api/v1/admin/ops/hosted-jobs", async (context) => {
+    if (!requireOpsAdmin(context)) return context.notFound();
+    const status = context.req.query("status") === "all" ? "all" : "failed";
+    const limit = Number(context.req.query("limit") ?? 50);
+    context.header("Cache-Control", "no-store");
+    return context.json({
+      ok: true,
+      data: { jobs: await ops!.hostedJobs(status, limit) },
+    });
+  });
+
   app.get("/api/v1/admin/ops/users", async (context) => {
     if (!requireOpsAdmin(context)) return context.notFound();
     const query = context.req.query("query") ?? "";
@@ -615,6 +789,13 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDependencie
     context.header("Content-Type", "text/html; charset=utf-8");
     context.header("Cache-Control", "no-store");
     context.header("X-Robots-Tag", "noindex, nofollow");
-    return context.body(CANVAS_OPS_ADMIN_PAGE);
+    return context.body(
+      deps.hasGalleryReview
+        ? CANVAS_OPS_ADMIN_PAGE.replace(
+            "<!--gallery-review-->",
+            '<a class="wc-tab" href="/admin/curation">图片推荐 ↗</a>',
+          )
+        : CANVAS_OPS_ADMIN_PAGE,
+    );
   });
 }

@@ -23,11 +23,13 @@ export type NodeGroupBounds = {
 
 export type CanvasNodeIndex = ReadonlyMap<string, WeftcanvasNode>;
 
-function nodeWidth(node: WeftcanvasNode) {
+type GroupMember = Pick<WeftcanvasNode, "id" | "position" | "width" | "height" | "measured">;
+
+function nodeWidth(node: GroupMember) {
   return node.width ?? node.measured?.width ?? 280;
 }
 
-function nodeHeight(node: WeftcanvasNode) {
+function nodeHeight(node: GroupMember) {
   return node.height ?? node.measured?.height ?? 160;
 }
 
@@ -36,9 +38,9 @@ export function indexCanvasNodes(nodes: WeftcanvasNode[]): CanvasNodeIndex {
 }
 
 export function getGroupBounds(
-  group: CanvasGroup,
-  nodes: WeftcanvasNode[],
-  index: CanvasNodeIndex = indexCanvasNodes(nodes),
+  group: Pick<CanvasGroup, "nodeIds">,
+  nodes: readonly GroupMember[],
+  index: ReadonlyMap<string, GroupMember> = new Map(nodes.map((node) => [node.id, node])),
 ): NodeGroupBounds | null {
   let memberCount = 0;
   let minX = Number.POSITIVE_INFINITY;

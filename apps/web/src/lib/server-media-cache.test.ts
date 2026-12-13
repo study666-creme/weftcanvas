@@ -45,6 +45,18 @@ function makeHarness(options: { gesture?: boolean; maxPending?: number; retryMs?
 }
 
 describe("MediaCacheIdleQueue", () => {
+  it("cancels pending thumbnails when the underlying media is removed", async () => {
+    const { queue, fireNextTimer } = makeHarness({ gesture: true });
+    let writes = 0;
+    const pending = queue.enqueue("orphan@1", async () => {
+      writes += 1;
+      return true;
+    });
+    queue.cancel("orphan@1");
+    expect(await pending).toBe(false);
+    expect(await fireNextTimer()).toBe(false);
+    expect(writes).toBe(0);
+  });
   it("does not run writes while a gesture is active", async () => {
     const harness = makeHarness({ gesture: true });
     const runs: string[] = [];
@@ -148,6 +160,23 @@ describe("MediaCacheIdleQueue", () => {
     expect(harness.queue.size).toBe(2);
     void second;
     void third;
+  });
+
+  it("settles a superseded pending write and runs only its replacement", async () => {
+    const harness = makeHarness({ gesture: true });
+    const calls: string[] = [];
+    const enqueue = (name: string) =>
+      harness.queue.enqueue("one", async () => {
+        calls.push(name);
+        return true;
+      });
+    const old = enqueue("old");
+    const latest = enqueue("latest");
+    await expect(old).resolves.toBe(false);
+    harness.setGesture(false);
+    await harness.fireNextTimer();
+    await expect(latest).resolves.toBe(true);
+    expect(calls).toEqual(["latest"]);
   });
 
   it("resolves pending promises false on clear without running writes", async () => {

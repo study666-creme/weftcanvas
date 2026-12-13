@@ -38,9 +38,12 @@ const HOSTED_MEDIA_HEADERS = [
  * 因此：优先就地改头部（本地构造的 `Response` 头部可变），其次在一个可证明
  * 安全的前提下重建，最后宁可按原样返回，也不拿用户的结果去赌一次新包装。
  */
-export function hostedMediaResponse(upstream: Response) {
+export function hostedMediaResponse(
+  upstream: Response,
+  cacheControl: string = MEDIA_NO_STORE_CACHE_CONTROL,
+) {
   const desired = new Headers({
-    "Cache-Control": "private, no-store, no-transform",
+    "Cache-Control": cacheControl,
     "X-Content-Type-Options": "nosniff",
   });
   for (const name of HOSTED_MEDIA_HEADERS) {

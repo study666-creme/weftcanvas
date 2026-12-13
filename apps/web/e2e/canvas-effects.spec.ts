@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./zero-cost-test";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/v1/auth/session", (route) =>
@@ -102,6 +102,8 @@ test.beforeEach(async ({ page }) => {
 
 test("canvas effect choices animate the real generation node and active edge", async ({ page }) => {
   await page.goto("/canvas");
+  await expect(page.locator(".wc-workspace.is-focus")).toBeVisible();
+  await page.keyboard.press("Escape");
 
   const edge = page.locator('.react-flow__edge[data-id="motion-edge"]');
   const videoNode = page.locator(
@@ -133,7 +135,14 @@ test("canvas effect choices animate the real generation node and active edge", a
   const effects = page.locator(
     "#wc-ui-settings-panel-visual .wc-appearance-group--previews button",
   );
-  await expect(effects).toHaveCount(4);
+  await expect(effects).toHaveCount(5);
+  await effects.nth(4).click();
+  await expect(page.locator("html")).toHaveAttribute("data-generation-effect", "orbit");
+  const eclipse = videoNode.locator(".wc-orbit-eclipse");
+  await expect(eclipse).toBeVisible();
+  expect(await eclipse.evaluate((el) => getComputedStyle(el, "::before").animationName)).toBe(
+    "wc-orbit-revolve",
+  );
 
   await effects.nth(1).click();
   await expect(page.locator("html")).toHaveAttribute("data-generation-effect", "nebula");
@@ -213,6 +222,8 @@ test("quiet renders a calm centered generation state inside the real media node"
   page,
 }) => {
   await page.goto("/canvas");
+  await expect(page.locator(".wc-workspace.is-focus")).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByLabel("打开界面设置").click();
   await page.getByRole("button", { name: "光环生成动效" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-generation-effect", "quiet");
@@ -359,7 +370,10 @@ test("pointer feedback stays available when pointer media queries under-report i
   // 指针媒体查询谎报时，真实鼠标依然能触发进入反馈。
   await page.mouse.move(920, 620);
   await expect(pulse).not.toHaveClass(/is-enter|is-press/);
+  await page.keyboard.press("Escape");
   const toolbarButton = page.getByLabel("打开界面设置");
+  await expect(page.locator(".wc-workspace")).not.toHaveClass(/is-focus/);
+  await expect(page.locator(".wc-edit-dock")).toHaveCSS("opacity", "1");
   await toolbarButton.hover();
   await expect(pulse).toHaveClass(/is-enter/);
   await page.mouse.down();

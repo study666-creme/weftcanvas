@@ -177,6 +177,59 @@ describe("BYOK common parameters", () => {
     expect(supplementedRoute).toEqual(declaredRoute);
   });
 
+  /**
+   * 用户报障（2026-11-18）：自有 API 的 mj-v8.2 稳定版被带上了 resolution，
+   * 稳定版端点只认 size + hd，整单 400「该模型不支持 resolution 参数」。
+   * 目录自带的也要摘掉——光「不补」不够。
+   */
+  it("removes resolution from Midjourney's dotted stable series", () => {
+    const { model, route } = synthetic("mj-v8.2", "image");
+    const declaredModel = {
+      ...model,
+      parameters: [
+        ...model.parameters,
+        {
+          ...model.parameters[0]!,
+          name: "resolution",
+          label: "分辨率",
+          required: false,
+          default: "2K",
+          options: ["1K", "2K", "4K"],
+        },
+      ],
+    };
+    const declaredRoute = {
+      ...route!,
+      parameters: [
+        ...route!.parameters,
+        { name: "resolution", path: "resolution", type: "string" as const },
+      ],
+    };
+    const { model: supplemented, route: supplementedRoute } = withCommonCustomParameters(
+      declaredModel,
+      declaredRoute,
+    );
+    expect(names(supplemented.parameters)).not.toContain("resolution");
+    expect(names(supplementedRoute!.parameters)).not.toContain("resolution");
+    expect(
+      composeModelParameters(supplemented, "雾中的车站", { resolution: "2K" }),
+    ).not.toHaveProperty("resolution");
+  });
+
+  it("keeps resolution for the Midjourney promo series", () => {
+    const { model, route } = synthetic("Midjourney v8.2-特惠", "image");
+    const { model: supplemented } = withCommonCustomParameters(model, route);
+    expect(names(supplemented.parameters)).toContain("resolution");
+  });
+
+  /** 可灵带参考图时上游要求 6 秒；旧档位从 5 直接跳到 8，用户根本选不出来。 */
+  it("offers the six-second stop Kling requires with reference images", () => {
+    const { model, route } = synthetic("relay-video-unknown", "video");
+    const { model: supplemented } = withCommonCustomParameters(model, route);
+    const seconds = supplemented.parameters.find((parameter) => parameter.name === "seconds")!;
+    expect(seconds.options).toContain("6");
+  });
+
   it("fills only the missing concept when part of the capability is declared", () => {
     const { model, route } = synthetic("relay-video-partial", "video");
     const declaredRoute = {
@@ -194,6 +247,23 @@ describe("BYOK common parameters", () => {
     };
     const { model: supplemented } = withCommonCustomParameters(model, declaredRoute);
     expect(names(supplemented.parameters)).toEqual(["prompt", "resolution"]);
+  });
+
+  it("keeps the known Midjourney / Kling contracts out of the generic guesses", () => {
+    const mj = synthetic("mj-v8.2", "image");
+    const mjResult = withCommonCustomParameters(mj.model, mj.route);
+    expect(names(mjResult.route!.parameters)).toContain("size");
+    expect(names(mjResult.route!.parameters)).not.toContain("resolution");
+    expect(names(mjResult.route!.parameters)).not.toContain("aspect_ratio");
+
+    const kling = synthetic("kling-v3.0", "video");
+    const klingResult = withCommonCustomParameters(kling.model, kling.route);
+    expect(names(klingResult.route!.parameters)).toEqual(
+      expect.arrayContaining(["first_frame_url", "last_frame_url"]),
+    );
+    expect(names(klingResult.route!.parameters)).not.toContain("image");
+    expect(names(klingResult.route!.parameters)).not.toContain("reference_images");
+    expect(klingResult.model.input.images).toEqual({ min: 0, max: 2, multiple: true });
   });
 
   it("returns a model without a protocol untouched", () => {

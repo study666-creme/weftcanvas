@@ -124,6 +124,20 @@ Use the same secret for both pages unless separate access is intentional.
 - `/admin/model-overrides`: model visibility and overrides (the same API as the
   console's model section; embeddable in an existing operator surface).
 
+### Per-model upstream keys
+
+The model section also carries an "上游令牌" column: a model can be pinned to its
+own upstream credential instead of the site-wide one (useful when a cheaper
+default group fails too often for one model). Canvas holds no upstream credential
+itself, so these writes are proxied server-side to the hosted API and never reach
+the browser; the page only ever shows `configured` plus the last four characters.
+
+Set `CANVAS_UPSTREAM_ADMIN_SECRET` (legacy `PROMPT_HUB_ADMIN_SECRET`) to the
+hosted API's `ADMIN_API_SECRET` to enable it. Without it the three endpoints
+404 and the column renders as unavailable, exactly as if the feature did not
+exist. Clearing a value falls back to the site-wide credential, so an unset
+column never breaks generation.
+
 Announcements are read by the canvas anonymously at `GET /api/v1/announcements`;
 without a database they live in `.data/announcements.json` and only enabled,
 due, unexpired entries are served.

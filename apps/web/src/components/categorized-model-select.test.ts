@@ -5,6 +5,7 @@ import type { PublicModel } from "@weftcanvas/contracts";
 import {
   buildCategories,
   buildZonedCategories,
+  searchPickerModels,
   modelEnergyDisplay,
   modelEnergyTier,
   partitionModelsByZone,
@@ -67,7 +68,9 @@ describe("video model category buckets", () => {
       true,
     );
     expect(byId["veo"]!(catalog.find((item) => item.id === "veo-3.1-fast")!)).toBe(true);
-    expect(byId["veo"]!(catalog.find((item) => item.id === "gemini-omni")!)).toBe(true);
+    // omni 在 API 站是独立「omni」系列，不再挂进 Veo（2026-11-05 owner 指令）。
+    expect(byId["omni"]!(catalog.find((item) => item.id === "gemini-omni")!)).toBe(true);
+    expect(byId["veo"]!(catalog.find((item) => item.id === "gemini-omni")!)).toBe(false);
   });
 });
 
@@ -88,13 +91,13 @@ describe("image model category buckets", () => {
     const categories = buildCategories("image", catalog);
     expect(categories.map((category) => category.label)).toEqual([
       "香蕉",
-      "全能模型2",
       "全能模型2.5",
+      "全能模型2",
     ]);
     const byId = Object.fromEntries(categories.map((category) => [category.id, category.match]));
     const ids = (id: string) => catalog.filter((item) => byId[id]!(item)).map((item) => item.id);
-    expect(ids("universal2")).toEqual(["gpt-image-2-1k", "image2-A", "image2-A-1.5k", "image2-W"]);
-    expect(ids("universal25")).toEqual([
+    expect(ids("omni-2")).toEqual(["gpt-image-2-1k", "image2-A", "image2-A-1.5k", "image2-W"]);
+    expect(ids("omni-2-5")).toEqual([
       "gpt-image-2.5",
       "gpt-image-2.5-1.5k",
       "gpt-image-2.5-sunburst",
@@ -106,27 +109,28 @@ describe("image model category buckets", () => {
     const categories = buildCategories("image", catalog);
     const byId = Object.fromEntries(categories.map((category) => [category.id, category.match]));
     const onePointFive = catalog.find((item) => item.id === "image2-A-1.5k")!;
-    expect(byId["universal2"]!(onePointFive)).toBe(true);
-    expect(byId["universal25"]!(onePointFive)).toBe(false);
+    expect(byId["omni-2"]!(onePointFive)).toBe(true);
+    expect(byId["omni-2-5"]!(onePointFive)).toBe(false);
   });
 });
 
 describe("zone-aware category buckets", () => {
-  it("keeps promo models inside their regex category and adds no dedicated promo tab", () => {
+  it("groups regular and promo routes under the same vendor, with no promo tab", () => {
     const catalog = [
       model("S-2.0满血-线路六", "S-2.0满血-线路六"),
-      // 这条特惠模型的 id/label 命中「2.0」正则，应留在 2.0 分类内（渲染时贴底）。
+      // 两条 Seedance 线路应归在即梦下，渲染时特惠贴底。
       { ...model("S-2.0满血-特惠-线路六", "S-2.0满血-特惠-线路六"), zone: "promo" as const },
       model("veo-3.1-fast", "Veo 3.1 Fast · 线路五"),
     ];
 
     const categories = buildZonedCategories("video", catalog);
-    expect(categories.map((category) => category.id)).toEqual(["2.0", "veo"]);
+    expect(categories.map((category) => category.id)).toEqual(["jimeng", "google"]);
+    expect(categories.map((category) => category.count)).toEqual([2, 1]);
     const byId = Object.fromEntries(categories.map((category) => [category.id, category.match]));
     const promo = catalog[1]!;
-    expect(byId["2.0"]!(promo)).toBe(true);
-    expect(byId["2.0"]!(catalog[0]!)).toBe(true);
-    expect(byId["veo"]!(catalog[2]!)).toBe(true);
+    expect(byId["jimeng"]!(promo)).toBe(true);
+    expect(byId["jimeng"]!(catalog[0]!)).toBe(true);
+    expect(byId["google"]!(catalog[2]!)).toBe(true);
   });
 
   it("orders each category stable-first with promo models at the bottom", () => {
@@ -191,6 +195,93 @@ describe("seedance video models", () => {
   });
 });
 
+describe("API 站模型广场模型族", () => {
+  it("gives Flux / Grok / 全能模型2.6 their own image tabs instead of 其他", () => {
+    const catalog = [
+      model("flux-3-image", "FLUX 3 Image", "image"),
+      model("grok-imagine-image", "Grok Imagine Image 1.0 1K/2K", "image"),
+      model("gpt-image-2.6-1k2k4k", "Gpt Image 2.6 1k2k4k", "image"),
+      model("gpt-image-2.5", "Gpt Image 2.5", "image"),
+      model("gpt-image2", "Gpt Image2", "image"),
+      model("ideogram-4.5", "Ideogram 4.5", "image"),
+    ];
+    const categories = buildCategories("image", catalog);
+    // 与 API 站 MODEL_SERIES_BY_CATEGORY 的展示顺序一致。
+    expect(categories.map((category) => category.label)).toEqual([
+      "Flux",
+      "全能模型2.6",
+      "全能模型2.5",
+      "全能模型2",
+      "Grok",
+      "其他",
+    ]);
+    const byId = Object.fromEntries(categories.map((category) => [category.id, category.match]));
+    const ids = (id: string) => catalog.filter((item) => byId[id]!(item)).map((item) => item.id);
+    expect(ids("flux")).toEqual(["flux-3-image"]);
+    expect(ids("grok")).toEqual(["grok-imagine-image"]);
+    expect(ids("omni-2-6")).toEqual(["gpt-image-2.6-1k2k4k"]);
+    // API 站没有单开系列的 Ideogram 仍留在「其他」，两边一致。
+    expect(ids("other")).toEqual(["ideogram-4.5"]);
+  });
+
+  it("splits video leftovers into 2.5flash / Vidu / MAGI2 / muse / omni / 视频超分", () => {
+    const catalog = [
+      model("S-2.0-官转", "S-2.0-官转"),
+      model("S-2.5-官转", "S-2.5 官转"),
+      model("S-2.5满血-flash", "S-2.5 满血 flash"),
+      model("S-2.0-Fast", "S 2.0 Fast"),
+      model("S-2.0-Mini", "S 2.0 Mini"),
+      model("Vidu-Q4-线路八", "Vidu Q4"),
+      model("MAGI2-1080-官方", "MAGI 2 官方"),
+      model("muse-video-60s", "Muse Video 60s"),
+      model("gemini-omni-1.1-flash", "Gemini Omni 1.1 Flash"),
+      model("视频超分", "H3 视频超分"),
+      model("relayvsr-高质量超分", "relayvsr 高质量超分"),
+      model("动作迁移", "H3 动作迁移"),
+    ];
+    const categories = buildCategories("video", catalog);
+    expect(categories.map((category) => category.label)).toEqual([
+      "2.0",
+      "2.5",
+      "2.5flash",
+      "2.0fast",
+      "2.0mini",
+      "Vidu",
+      "MAGI2",
+      "muse",
+      "omni",
+      "视频超分",
+      "其他",
+    ]);
+    const byId = Object.fromEntries(categories.map((category) => [category.id, category.match]));
+    const ids = (id: string) => catalog.filter((item) => byId[id]!(item)).map((item) => item.id);
+    // `S-2.5满血-flash` 没有连字符，也必须进 2.5flash 而不是 2.5 / 2.0fast。
+    expect(ids("2.5flash")).toEqual(["S-2.5满血-flash"]);
+    expect(ids("2.5")).toEqual(["S-2.5-官转"]);
+    expect(ids("omni")).toEqual(["gemini-omni-1.1-flash"]);
+    expect(ids("upscale")).toEqual(["视频超分", "relayvsr-高质量超分"]);
+    // API 站把 H3 动作迁移留在 Other，画布照抄。
+    expect(ids("other")).toEqual(["动作迁移"]);
+  });
+
+  it("gives audio models Seed / Suno / Gemini tabs instead of one 全部/其他", () => {
+    const catalog = [
+      model("suno-v5", "Suno v5 音乐生成", "audio"),
+      model("gemini-3.8-flash-tts", "Gemini 语音合成 TTS", "audio"),
+      model("seed-audio-1", "Seed Audio 1", "audio"),
+    ];
+    const categories = buildCategories("audio", catalog);
+    expect(categories.map((category) => category.label)).toEqual(["Seed", "Suno", "Gemini"]);
+    const byId = Object.fromEntries(categories.map((category) => [category.id, category.match]));
+    expect(catalog.filter((item) => byId["suno"]!(item)).map((item) => item.id)).toEqual([
+      "suno-v5",
+    ]);
+    expect(catalog.filter((item) => byId["gemini"]!(item)).map((item) => item.id)).toEqual([
+      "gemini-3.8-flash-tts",
+    ]);
+  });
+});
+
 describe("model energy display", () => {
   function healthy(successRate: number, sampleCount = 40): PublicModel {
     return {
@@ -218,5 +309,58 @@ describe("model energy display", () => {
     expect(modelEnergyTier(0.7)).toBe("mid");
     expect(modelEnergyTier(0.69)).toBe("low");
     expect(modelEnergyTier(0)).toBe("low");
+  });
+});
+
+describe("generation picker visibility", () => {
+  const ids = [
+    "S-2.0-Fast",
+    "S-2.0-Mini",
+    "S-2.5-Flash",
+    "S-2.0-Fast-官转-线路八",
+    "S-2.0-官转",
+    "S-2.5-官转",
+    "S-2.0-官转-线路四",
+    "S-2.0fast-纯血",
+    "S-2.0fast满血-线路四",
+    "S-2.5-官转-线路四",
+    "S-2.5-线路四",
+    "S-2.5-Flash-官转-线路四",
+    "S-2.5-flash-线路四",
+    "S-2.5满血-线路五",
+    "S-2.5满血-flash",
+    "S-2.5特价-线路四",
+  ];
+  const seedance = ids.map((id) => model(id, id.replaceAll("-", " ")));
+  const catalog = [
+    ...seedance,
+    model("happywan-prime", "HappyWan Prime"),
+    model("wan3.0-线路七", "WAN 3.0"),
+    model("wan-3.0-线路十", "WAN 3.0"),
+    model("动作迁移", "H3 动作迁移"),
+    model("video-unknown", "未知"),
+  ];
+  it("assigns all 16 Seedance routes once, including fast, mini, flash and promo variants", () => {
+    const groups = buildZonedCategories("video", catalog);
+    expect(groups.map(({ id, count }) => [id, count])).toEqual([
+      ["jimeng", 16],
+      ["qwen", 3],
+      ["minimax", 1],
+      ["generic", 1],
+    ]);
+    expect(catalog.filter(groups[0]!.match)).toEqual(seedance);
+    for (const item of catalog) expect(groups.filter((g) => g.match(item))).toHaveLength(1);
+  });
+  it("matches aliases and ids across vendors while preserving catalog order", () => {
+    expect(searchPickerModels(catalog, "Seedance")).toEqual(seedance);
+    expect(searchPickerModels(catalog, "seedance2.0mini")).toEqual([seedance[1]]);
+    expect(searchPickerModels(catalog, "即梦")).toEqual(seedance);
+    expect(
+      searchPickerModels(catalog, "ＳＥＥＤＡＮＣＥ 2.5 FLASH 线路四").map((m) => m.id),
+    ).toEqual(["S-2.5-Flash-官转-线路四", "S-2.5-flash-线路四"]);
+    expect(searchPickerModels(catalog, "wan 线路十")).toHaveLength(1);
+    expect(searchPickerModels(catalog, "Seedream")).toHaveLength(0);
+    expect(searchPickerModels([model("seedream-5.5", "即梦", "image")], "seedance")).toEqual([]);
+    expect(searchPickerModels(catalog, " ")).toEqual(catalog);
   });
 });

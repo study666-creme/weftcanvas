@@ -9,6 +9,12 @@ const audioFixture = fileURLToPath(new URL("./audio-tone.mp3", import.meta.url))
 
 test.beforeEach(async ({ page }) => {
   await mockAuthenticatedBackgroundApis(page);
+  await page.route("**/api/v1/site-changes*", (route) =>
+    route.fulfill({ json: { ok: true, data: { entries: [] } } }),
+  );
+  await page.route("**/api/v1/announcements*", (route) =>
+    route.fulfill({ json: { ok: true, data: { items: [] } } }),
+  );
   await page.route("**/api/v1/auth/session", (route) =>
     route.fulfill({ json: { ok: true, data: null } }),
   );
@@ -2409,4 +2415,75 @@ test("compact desktop keeps creation, editing, and view controls separate", asyn
   }));
   expect(dimensions.scrollWidth).toBe(dimensions.width);
   expect(dimensions.scrollHeight).toBe(dimensions.height);
+});
+
+test("node prompt expands into a centered editor and escapes back", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await cleanProject(page);
+  await openCanvas(page);
+
+  // 文本节点（起点画布自带）：展开后同一个编辑器继续写。
+  const textNode = page.locator(
+    '.react-flow__node-weftcanvas:has(.wc-node-wrap[data-node-kind="text"])',
+  );
+  await textNode.locator(".wc-node-drag-strip").click();
+  const prompt = page.getByLabel("文本节点提示词");
+  await expect(prompt).toBeVisible();
+  await prompt.fill("展开前的提示词");
+  const collapsedBox = await prompt.boundingBox();
+  expect(collapsedBox).not.toBeNull();
+
+  await page.getByRole("button", { name: "展开提示词编辑" }).click();
+  const shell = page.locator(".wc-node-prompt-shell");
+  await expect(shell).toHaveAttribute("data-prompt-expanded", "true");
+  await expect(page.locator("[data-prompt-backdrop]")).toBeVisible();
+
+  const expandedPromptBox = await prompt.boundingBox();
+  const expandedShellBox = await shell.boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(expandedPromptBox).not.toBeNull();
+  expect(expandedShellBox).not.toBeNull();
+  expect(expandedPromptBox!.height).toBeGreaterThan(collapsedBox!.height + 80);
+  expect(expandedShellBox!.width).toBeGreaterThanOrEqual(700);
+  expect(
+    Math.abs(expandedShellBox!.x + expandedShellBox!.width / 2 - viewport.width / 2),
+  ).toBeLessThan(24);
+  expect(
+    Math.abs(expandedShellBox!.y + expandedShellBox!.height / 2 - viewport.height / 2),
+  ).toBeLessThan(24);
+
+  // 同一个编辑器：展开后光标还在里面，继续输入直接落到节点 body。
+  await page.keyboard.type("，展开后继续写");
+  await expect(prompt).toHaveText("展开前的提示词，展开后继续写");
+
+  // Esc 收起，回到节点旁的小框。
+  await page.keyboard.press("Escape");
+  await expect(shell).not.toHaveAttribute("data-prompt-expanded", "true");
+  const restoredBox = await prompt.boundingBox();
+  expect(restoredBox).not.toBeNull();
+  expect(restoredBox!.height).toBeLessThan(expandedPromptBox!.height - 80);
+
+  // 按钮可再次展开并收起。
+  await page.getByRole("button", { name: "展开提示词编辑" }).click();
+  await expect(shell).toHaveAttribute("data-prompt-expanded", "true");
+  await page.getByRole("button", { name: "收起提示词编辑" }).click();
+  await expect(shell).not.toHaveAttribute("data-prompt-expanded", "true");
+
+  // 生成类节点（起点画布自带的图片节点）：展开后底部生成栏仍在视口内可点。
+  const imageNode = page.locator(
+    '.react-flow__node-weftcanvas:has(.wc-node-wrap[data-node-kind="image"])',
+  );
+  await imageNode.locator(".wc-node-drag-strip").click();
+  const imagePrompt = page.getByLabel("图片节点提示词");
+  await expect(imagePrompt).toBeVisible();
+  await page.getByRole("button", { name: "展开提示词编辑" }).click();
+  await expect(shell).toHaveAttribute("data-prompt-expanded", "true");
+  const inlineSettings = page.getByLabel("图片节点创作设置");
+  const inlineGenerate = inlineSettings.getByRole("button", { name: "生成", exact: true });
+  await expect(inlineGenerate).toBeVisible();
+  const generateBox = await inlineGenerate.boundingBox();
+  expect(generateBox).not.toBeNull();
+  expect(generateBox!.y + generateBox!.height).toBeLessThanOrEqual(viewport.height);
+  await page.keyboard.press("Escape");
+  await expect(shell).not.toHaveAttribute("data-prompt-expanded", "true");
 });

@@ -1,12 +1,5 @@
-/**
- * 画布视口手势（平移 / 空格拖拽 / 缩放）期间，画布会挂上 `is-viewport-moving`
- * 或 `is-space-pan`，背景层（星空 / 水面 / 点阵）据此跳过 rAF 重画，避免和手势
- * 抢帧。但手势结束时**不会**再有新的 transform 事件，所以必须由手势结束本身
- * 触发一次补画——否则背景会停在手势开始前的状态，直到下一次视图变化才恢复
- * （表现为缩放后点阵间距、水面偏移对不上）。
- */
+/** The hand tool can stay pinned indefinitely. Only a live gesture defers paint. */
 const WORKSPACE_SELECTOR = ".wc-workspace";
-const MOVING_CLASSES = ["is-viewport-moving", "is-space-pan"] as const;
 
 /** 手势判断的最小契约：只看类名，便于在没有 DOM 的测试里替换。 */
 export type ClassListLike = { contains(name: string): boolean };
@@ -17,8 +10,7 @@ export type ClassObserverLike = {
 };
 
 export function classListIsMoving(classList: ClassListLike | null | undefined): boolean {
-  if (!classList) return false;
-  return MOVING_CLASSES.some((name) => classList.contains(name));
+  return !!classList?.contains("is-viewport-moving");
 }
 
 export function workspaceIsMoving(): boolean {
@@ -38,9 +30,11 @@ export function observeWorkspaceGestureEnd(onSettle: () => void): () => void {
   }
   const workspace = document.querySelector(WORKSPACE_SELECTOR);
   if (!workspace) return () => undefined;
+  let moving = classListIsMoving(workspace.classList);
   const observer = new MutationObserver(() => {
-    if (classListIsMoving(workspace.classList)) return;
-    onSettle();
+    const wasMoving = moving;
+    moving = classListIsMoving(workspace.classList);
+    if (wasMoving && !moving) onSettle();
   });
   observer.observe(workspace, { attributes: true, attributeFilter: ["class"] });
   return () => observer.disconnect();

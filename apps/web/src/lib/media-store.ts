@@ -195,12 +195,41 @@ export function cacheServerMediaBlob(media: CanvasMedia, blob: Blob, projectId?:
   });
 }
 
-// 有界低优先级服务器媒体落盘队列：只在空闲（无视口/节点手势）时串行写入。
-const serverMediaCacheQueue = new MediaCacheIdleQueue({
-  isGestureActive: workspaceMediaGestureActive,
-  setTimeout: (fn, ms) => window.setTimeout(fn, ms),
-  clearTimeout: (id) => window.clearTimeout(id),
-});
+// 有界低优先级服务器媒体落盘队列：只在空闲（无视口/节点手势）时写入。
+// 这里放开 3 路并发：视频单条几 MB，串行时一条卡在慢链路上就会让同批后面的
+// 结果一直排不进 IndexedDB，用户看到的是资产库里连续多张灰块。
+const serverMediaCacheQueue = new MediaCacheIdleQueue(
+  {
+    isGestureActive: workspaceMediaGestureActive,
+    setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimeout: (id) => window.clearTimeout(id),
+  },
+  64,
+  250,
+  3,
+);
+
+/**
+ * 把一次服务端媒体原图落盘排进低优先级空闲队列。
+ *
+ * 刚出图那一刻，用户正在等的是画廊瓦片的那一次读取；同一张原图再同步下载
+ * 一遍，会和它抢同一条链路，把「结果出不来」直接拖成分钟级。这里只排队：
+ * 队列本身按 key 去重、有上限，并在视口/节点手势期间推迟执行。返回的 Promise
+ * 如实反映最终是否落盘成功。
+ */
+export function queueServerMediaCache(
+  media: CanvasMedia,
+  projectId?: string,
+  shouldCache?: () => boolean,
+): Promise<boolean> {
+  if (media.source !== "server") return Promise.resolve(false);
+  return serverMediaCacheQueue.enqueue(`${projectId ?? "self"}:${media.id}`, async () => {
+    // 排队期间用户可能已经删掉这份结果：开跑前再确认一次，别把字节又拉回来。
+    if (shouldCache && !shouldCache()) return false;
+    if (await readMedia(media.id)) return true;
+    return cacheServerMedia(media, projectId);
+  });
+}
 
 /**
  * 把已由有界加载器解码/校验的服务器媒体 blob 低优先级落盘。blob 的宽高来自
@@ -360,7 +389,13 @@ async function downloadAndCacheServerMedia(media: CanvasMedia, projectId?: strin
       credentials: "same-origin",
       signal: AbortSignal.timeout(MEDIA_CACHE_TIMEOUT_MS),
     });
-    if (!response.ok) return false;
+    // 落盘失败以前是完全静默的：资产库里只剩一个灰块，线上也查不到原因。
+    // 这里把状态码和媒体 id 留下来，控制台一眼能看出是「服务端取不到」还是
+    // 「本地写不进」。
+    if (!response.ok) {
+      console.warn(`[media-cache] ${kind} ${media.id} HTTP ${response.status}`);
+      return false;
+    }
     const blob = await boundedResponseBlob(response, localMediaMaxBytes[kind], media.mimeType);
     const validated =
       kind === "image" ? await validateImageBlob(blob) : await validateMediaBlob(blob, kind);
@@ -375,7 +410,11 @@ async function downloadAndCacheServerMedia(media: CanvasMedia, projectId?: strin
       storedAt: Date.now(),
     });
     return true;
-  } catch {
+  } catch (cause) {
+    console.warn(
+      `[media-cache] ${media.mimeType || "unknown"} ${media.id} 落盘失败`,
+      cause instanceof Error ? cause.message : cause,
+    );
     return false;
   }
 }
@@ -391,7 +430,11 @@ async function writeStoredMedia(media: StoredMedia) {
   void requestPersistentMediaStorage();
 }
 
-async function boundedResponseBlob(response: Response, maxBytes: number, fallbackMimeType: string) {
+export async function boundedResponseBlob(
+  response: Response,
+  maxBytes: number,
+  fallbackMimeType: string,
+) {
   const declaredSize = response.headers.get("Content-Length");
   if (declaredSize && /^\d+$/.test(declaredSize) && Number(declaredSize) > maxBytes) {
     throw new Error("Media exceeds the local cache limit");

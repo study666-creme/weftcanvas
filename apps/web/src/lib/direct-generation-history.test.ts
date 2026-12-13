@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DIRECT_GENERATION_NODE_IDS,
   DIRECT_GENERATION_PROJECT_ID,
+  addDirectGenerationDeletedMedia,
   directGenerationArtifactKey,
   emptyDirectGenerationHistory,
   mergeDirectGenerationJobs,
+  readDirectGenerationDeletedMedia,
   readDirectGenerationHiddenArtifacts,
   readDirectGenerationHistory,
   writeDirectGenerationHiddenArtifacts,
@@ -63,6 +65,23 @@ describe("direct generation history", () => {
     expect(writeDirectGenerationHiddenArtifacts("user-a", new Set([key]))).toBe(true);
     expect(readDirectGenerationHiddenArtifacts("user-a")).toEqual(new Set([key]));
     expect(readDirectGenerationHiddenArtifacts("user-b")).toEqual(new Set());
+  });
+
+  it("keeps deleted media tombstones isolated by account", () => {
+    expect(addDirectGenerationDeletedMedia("user-a", ["media-1", "media-2"])).toBe(true);
+    expect(readDirectGenerationDeletedMedia("user-a")).toEqual(new Set(["media-1", "media-2"]));
+    expect(readDirectGenerationDeletedMedia("user-b")).toEqual(new Set());
+  });
+
+  it("treats legacy media-id hidden keys as tombstones but not artifact keys", () => {
+    expect(
+      writeDirectGenerationHiddenArtifacts(
+        "user-a",
+        new Set(["job-1:media-legacy", directGenerationArtifactKey("job-2", "artifact:job-2:0")]),
+      ),
+    ).toBe(true);
+
+    expect(readDirectGenerationDeletedMedia("user-a")).toEqual(new Set(["media-legacy"]));
   });
 });
 

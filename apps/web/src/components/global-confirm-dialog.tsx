@@ -60,6 +60,7 @@ export function GlobalConfirmDialog() {
   return createPortal(
     <div
       className="wc-confirm-backdrop"
+      data-wc-preserve-drawers
       role="dialog"
       aria-modal="true"
       aria-labelledby="wc-confirm-title"

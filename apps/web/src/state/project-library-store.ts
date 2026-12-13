@@ -9,6 +9,7 @@ import {
   setActiveProject,
   uniqueProjectName,
   writeProject,
+  writeImportedProject,
   type ProjectSummary,
 } from "../lib/project-library";
 import { selectProject, useCanvasStore } from "./canvas-store";
@@ -30,7 +31,7 @@ type ProjectLibraryState = {
   deleteProject: (projectId: string) => void;
   /** 批量删除：一次确认后删掉多个本地项目，当前项目也在其中时切到剩下的第一个。 */
   deleteProjects: (projectIds: string[]) => void;
-  importProject: (project: CanvasProject) => void;
+  importProject: (project: CanvasProject) => boolean;
 };
 
 export const useProjectLibraryStore = create<ProjectLibraryState>((set, get) => ({
@@ -166,22 +167,24 @@ export const useProjectLibraryStore = create<ProjectLibraryState>((set, get) => 
   },
 
   importProject: (value) => {
-    if (!get().persistCurrent()) return;
+    if (!get().persistCurrent()) return false;
     const parsed = canvasProjectSchema.safeParse(value);
     if (!parsed.success) {
       useToastStore.getState().show("项目文件无效或版本不兼容", "error");
-      return;
+      return false;
     }
     try {
       const source = parsed.data;
       const name = uniqueProjectName(source.name, get().projects);
       const imported = duplicateProjectSnapshot(source, name);
-      writeProject(imported);
+      writeImportedProject(imported);
       useCanvasStore.getState().replaceProject(imported);
       set({ projects: loadSummaries(), open: false, query: "" });
       useToastStore.getState().show("项目已导入", "success");
+      return true;
     } catch {
       useToastStore.getState().show("项目无法保存，请检查浏览器存储空间", "error");
+      return false;
     }
   },
 }));

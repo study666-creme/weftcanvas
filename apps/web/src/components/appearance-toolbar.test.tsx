@@ -19,6 +19,7 @@ describe("generation effect labels", () => {
       ["nebula", "星云"],
       ["water", "水镜"],
       ["quiet", "光环"],
+      ["orbit", "星蚀"],
     ]);
   });
 });
@@ -34,15 +35,17 @@ describe("node visual styles", () => {
       ["onyx", "纯黑"],
       ["imax", "巨幕"],
       ["facet", "敛锋"],
+      ["orbit", "取景"],
     ]);
   });
 
-  it("keeps 敛锋 out of the chrome slot so界面档位仍是五个", () => {
+  it("keeps the node-only 敛锋 out of chrome and registers 舷窗", () => {
     expect(listAppearanceOptions("chromeVisualStyle").map((option) => option.id)).toEqual([
       "airy",
       "studio",
       "classic",
       "onyx",
+      "orbit",
     ]);
   });
 });

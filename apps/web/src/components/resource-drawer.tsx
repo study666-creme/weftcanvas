@@ -1,3 +1,4 @@
+import { useAssetBatch } from "./asset-batch";
 import type { CanvasMedia } from "@weftcanvas/contracts";
 import {
   Check,
@@ -11,6 +12,7 @@ import {
   LoaderCircle,
   Music2,
   Pencil,
+  Play,
   Plus,
   Search,
   Trash2,
@@ -35,7 +37,12 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { startCanvasAssetDrag } from "../lib/canvas-asset-drag";
+import {
+  hasCanvasAssetDrag,
+  isLibraryOriginMedia,
+  startCanvasAssetDrag,
+} from "../lib/canvas-asset-drag";
+import { beginAssetDragGhost } from "../lib/asset-drag-ghost";
 import { filesFromDataTransfer, hasFilePayload } from "../lib/dropped-files";
 import {
   createAssetLibraryCategory,
@@ -58,7 +65,7 @@ import { useCanvasStore } from "../state/canvas-store";
 import { useIdentityStore } from "../state/identity-store";
 import { useToastStore } from "../state/toast-store";
 import { useUiShellStore } from "../state/ui-shell-store";
-import { useMediaUrl } from "../hooks/use-media-url";
+import { useMediaThumbUrl, useMediaUrl } from "../hooks/use-media-url";
 import { useDismissOnOutsideClick } from "../hooks/use-dismiss-on-outside-click";
 import { CardHoverPreview, type CardHoverPreviewSource } from "./card-hover-preview";
 import { CanvasSelect } from "./canvas-select";
@@ -113,7 +120,11 @@ export const ResourceDrawer = memo(function ResourceDrawer({
           listLocalMedia(),
         ]);
         const knownMedia = new Set(
-          storedAssets.flatMap((item) => (item.media ? [item.media.id] : [])),
+          storedAssets.flatMap((item) => [
+            ...(item.media ? [item.media.id] : []),
+            ...(item.gallery ?? []).map((media) => media.id),
+            ...(item.sourceId ? [item.sourceId] : []),
+          ]),
         );
         const candidates = new Map<
           string,
@@ -132,7 +143,15 @@ export const ResourceDrawer = memo(function ResourceDrawer({
         canvasNodes.forEach((node) => {
           const media = node.data.media;
           const kind = media ? mediaKind(media) : null;
-          if (media && kind && !knownMedia.has(media.id) && !candidates.has(media.id)) {
+          // 从资产库拖进画布的东西，落点节点不该反过来再被"自动收录"一次；
+          // 画廊图（多图卡片）同样按已入库处理，否则每拖一次就多几张。
+          if (
+            media &&
+            kind &&
+            !knownMedia.has(media.id) &&
+            !isLibraryOriginMedia(media.id) &&
+            !candidates.has(media.id)
+          ) {
             candidates.set(media.id, { media, kind, source: "canvas" });
           }
         });
@@ -294,6 +313,9 @@ function AssetLibraryPanel({
   const [dropActive, setDropActive] = useState(false);
   const dropDepth = useRef(0);
   const panelRef = useRef<HTMLDivElement>(null);
+  // 卡片缩略图 URL 的旁路缓存：拖拽小卡要一张 44px 图，但拖拽发生在
+  // dragstart（不能读 hook 状态），由 AssetPreview 顺手把已解析的 URL 写进来。
+  const previewUrls = useRef(new Map<string, string>());
   const categoryInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const showToast = useToastStore((state) => state.show);
@@ -327,6 +349,12 @@ function AssetLibraryPanel({
     [assets, categoryFilter, kindFilter, query],
   );
 
+  const batch = useAssetBatch({
+    visible: filtered,
+    filter: JSON.stringify([categoryFilter, kindFilter, query]),
+    categories,
+    refresh: onRefresh,
+  });
   const submitCategory = async (event: FormEvent) => {
     event.preventDefault();
     if (categoryBusy) return;
@@ -481,7 +509,19 @@ function AssetLibraryPanel({
   const activeCategoryId =
     categoryFilter !== "all" && categoryFilter !== "uncategorized" ? categoryFilter : null;
 
+  // 2026-11-21：抽屉只接受两类"存入"手势——真正的文件拖入，以及从画布
+  // 明确带过来的媒体。资产库自己的卡片拖起来（hasCanvasAssetDrag）在这里
+  // 一律按「取消拖拽」处理：不亮绿框、不弹"松开即可存入"，松手也不会多出
+  // 一张重复的资产。以前正是这一步把"拖一下看看"变成了"又存了一份"。
+  const isInternalAssetDrag = (dataTransfer: DataTransfer) => hasCanvasAssetDrag(dataTransfer);
+
   const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (isInternalAssetDrag(event.dataTransfer)) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "none";
+      if (dropActive) setDropActive(false);
+      return;
+    }
     if (!hasFilePayload(event.dataTransfer)) return;
     event.preventDefault();
     dropDepth.current += 1;
@@ -489,6 +529,11 @@ function AssetLibraryPanel({
   };
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (isInternalAssetDrag(event.dataTransfer)) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "none";
+      return;
+    }
     if (!hasFilePayload(event.dataTransfer)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
@@ -500,10 +545,15 @@ function AssetLibraryPanel({
   };
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
-    if (!hasFilePayload(event.dataTransfer)) return;
-    event.preventDefault();
     dropDepth.current = 0;
     setDropActive(false);
+    // 自己拖自己：松手 = 取消，不做任何持久化。
+    if (isInternalAssetDrag(event.dataTransfer)) {
+      event.preventDefault();
+      return;
+    }
+    if (!hasFilePayload(event.dataTransfer)) return;
+    event.preventDefault();
     void uploadFiles(filesFromDataTransfer(event.dataTransfer));
   };
 
@@ -695,15 +745,18 @@ function AssetLibraryPanel({
           <button
             type="button"
             className="wc-asset-prompt-new"
+            disabled={batch.active}
             aria-expanded={promptComposerOpen}
             onClick={() => setPromptComposerOpen((value) => !value)}
           >
             <FileText aria-hidden="true" />
             新建提示词
           </button>
+          {batch.trigger}
         </div>
 
-        {promptComposerOpen ? (
+        {batch.toolbar}
+        {!batch.active && promptComposerOpen ? (
           <div className="wc-asset-prompt-composer">
             <textarea
               aria-label="新建提示词"
@@ -748,14 +801,29 @@ function AssetLibraryPanel({
               const editing = editingItemPromptId === item.id;
               return (
                 <article
-                  className={`wc-asset-item${assetBusyId === item.id ? " is-busy" : ""}${editing ? " is-editing" : ""}`}
+                  className={`wc-asset-item${batch.active ? " wc-batch-item" : ""}${assetBusyId === item.id ? " is-busy" : ""}${editing ? " is-editing" : ""}`}
                   key={item.id}
-                  tabIndex={0}
-                  draggable
-                  aria-label={`${item.name} 资产，可拖到画布使用`}
+                  tabIndex={batch.active ? -1 : 0}
+                  draggable={!batch.active}
+                  aria-label={batch.active ? item.name : `${item.name} 资产，可拖到画布使用`}
                   onDragStart={(event) => {
+                    const thumb = previewUrls.current.get(item.id) ?? null;
+                    const dragKind = (item.media ? mediaKind(item.media) : null) ?? "prompt";
+                    beginAssetDragGhost({
+                      title: item.name,
+                      thumbnailUrl: thumb,
+                      kind: dragKind,
+                      dataTransfer: event.dataTransfer,
+                      clientX: event.clientX,
+                      clientY: event.clientY,
+                    });
                     startCanvasAssetDrag(event.dataTransfer, {
                       title: item.name,
+                      origin: "asset-library",
+                      mediaIds: [
+                        ...(item.media ? [item.media.id] : []),
+                        ...(item.gallery ?? []).map((media) => media.id),
+                      ],
                       load: async () => {
                         if (item.media?.source === "local" && !(await readMedia(item.media.id))) {
                           showToast("资产文件已不在本机", "error");
@@ -765,11 +833,17 @@ function AssetLibraryPanel({
                       },
                     });
                   }}
+                  onDragEnd={() => {
+                    dropDepth.current = 0;
+                    setDropActive(false);
+                  }}
                   onContextMenu={(event) => openContextMenu(event, { type: "asset", item })}
                   onKeyDown={(event) => openContextMenuFromKeyboard(event, { type: "asset", item })}
                 >
+                  {batch.checkbox(item)}
                   <AssetPreview
                     item={item}
+                    onUrl={(url) => previewUrls.current.set(item.id, url)}
                     onHoverStart={(url, kind) =>
                       setHoverPreview({
                         key: item.id,
@@ -1060,18 +1134,34 @@ function AssetPreview({
   item,
   onHoverStart,
   onHoverEnd,
+  onUrl,
 }: {
   item: AssetLibraryItem;
   /** 悬停缩略图时把可预览的媒资交给上层浮出大图快览（音频/提示词不触发）。 */
   onHoverStart?: (url: string, kind: "image" | "video") => void;
   onHoverEnd?: () => void;
+  /** 缩略图地址就绪后回传给外层，供拖拽小卡复用（不额外发请求）。 */
+  onUrl?: (url: string) => void;
 }) {
-  const { url, missing } = useMediaUrl(item.media);
   const galleryCount = item.gallery?.length ?? 0;
   const isImage =
     item.kind === "image" ||
     (item.kind === "card" && Boolean(item.media?.mimeType.startsWith("image/")));
   const isVideo = item.kind === "video" && Boolean(item.media?.mimeType.startsWith("video/"));
+  // 卡片网格里 100 张 2K 原图同时进 <img> 是"拖一下鼠标就发黏"的主因：
+  // 图片走 thumb 变体（本地缩略管线 / 服务端 variant=thumb），只有视频才
+  // 拿原图（缩略端点不产视频封面，播放器也要原字节）。
+  const thumbnail = useMediaThumbUrl(isVideo ? null : item.media);
+  const playback = useMediaUrl(isVideo ? item.media : null);
+  const url = isVideo ? playback.url : thumbnail.url;
+  const missing = isVideo ? playback.missing : thumbnail.missing;
+  const lastReportedUrl = useRef<string | null>(null);
+  useEffect(() => {
+    if (url && lastReportedUrl.current !== url) {
+      lastReportedUrl.current = url;
+      onUrl?.(url);
+    }
+  }, [url, onUrl]);
   const canPreview = Boolean(url) && !missing && (isImage || isVideo);
   const hoverProps =
     canPreview && url
@@ -1096,7 +1186,7 @@ function AssetPreview({
     return (
       <div className="wc-asset-preview" {...hoverProps}>
         {url && !missing ? (
-          <img src={url} alt="" loading="lazy" />
+          <img src={url} alt="" loading="lazy" decoding="async" draggable={false} />
         ) : (
           <ImageIcon aria-hidden="true" />
         )}
@@ -1113,7 +1203,12 @@ function AssetPreview({
     return (
       <div className="wc-asset-preview" {...hoverProps}>
         {url && !missing ? (
-          <video src={url} muted preload="metadata" />
+          <>
+            <video src={url} muted preload="none" playsInline />
+            <span className="wc-asset-video-badge" aria-hidden="true">
+              <Play aria-hidden="true" />
+            </span>
+          </>
         ) : (
           <Film aria-hidden="true" />
         )}

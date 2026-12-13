@@ -63,7 +63,7 @@ const CanvasEntryLoaderLazy = lazy(async () => ({
 }));
 // 首页整页懒加载：index.html 的启动屏先亮，首页模块与首屏渲染并行下载，
 // 避免整包 entry 被首页的模型选择/参数控件依赖图拖大。
-// 默认首页是工作台式主页（侧栏 + 项目 / 创作历史 / 资产 / 模板）；原营销落地页
+// 默认首页是工作台式主页（侧栏 + 项目 / 创作历史 / 资产 / 灵感广场）；原营销落地页
 // 保留在 `/?view=landing`，供推广预览使用。
 const HomeDashboardLazy = lazy(async () => ({
   default: (await import("./components/home/home-dashboard")).HomeDashboard,
@@ -276,20 +276,20 @@ export function App() {
     setCanvasBootVisible(true);
   };
 
+  const search = new URLSearchParams(window.location.search);
+  const loginRoute = route.view === "home" && search.get("view") === "login";
   const enterCanvasRef = useRef(enterCanvas);
   enterCanvasRef.current = enterCanvas;
 
-  // 新手教程：第一次落在入口首屏、或直接落在生成工作台（/generate/*），就把它记起来
-  // 并开跑——教程按「首屏 → 简易工作台 → 工作台右上角『打开画布』→ 画布」的顺序走，
-  // 所以即使用户是"登录后自动进画布"这条路、根本没点过入口门，画布步骤照样接得上。
-  // 完成/跳过一次后不再自动弹出。
+  // The dashboard offers the tour on demand. Keep the workbench walkthrough
+  // for direct visits, without covering a prompt coming from a template.
   useEffect(() => {
-    // 已经在画布那段流程里（entryState=inside）就不再补开首屏/工作台教程；
-    // 工作台自己的 entryState 是 inside（非 home 路由都算），所以只对 home 生效。
-    if (route.view === "home" && entryState === "inside") return;
-    if (route.view !== "home" && route.view !== "generate") return;
-    useOnboardingStore.getState().start(tourRoute);
-  }, [entryState, route.view, tourRoute]);
+    if (route.view !== "generate") return;
+    const query = new URLSearchParams(window.location.search);
+    if (!query.has("prompt") && !query.has("autosubmit")) {
+      useOnboardingStore.getState().start("workbench");
+    }
+  }, [route.view]);
 
   // 重看教程从首屏起步：人在画布上按了「重看新手教程」，先把人送回**首屏**
   // （用户：「画布引导先要引导用户去首屏，然后从里面再去画布」），首屏一步 +
@@ -310,51 +310,26 @@ export function App() {
     setCanvasBootVisible(false);
   }, [onboardingEntryReplay, onboardingStatus, onboardingStepIndex, route.view]);
 
-  // 首屏固定先进登录层：未认证访客落到首页即弹出登录（等 hydration 完成再判定，
-  // 不会误伤正在恢复会话的已登录用户）。「稍后再说」仍可浏览首页，但进画布会再拦；
-  // 账号服务不可用（unavailable）时不弹——没有可登录的入口，画布同样保持封锁。
-  // 登录即首屏模式（默认）下不弹层：登录页由下方 showLoginFirst 直接整页渲染，
-  // 仅 ?view=landing 预览旧首屏时保留弹层行为。
+  // The product tour is public; sign-in is a separate, deliberate action.
   const forceLanding = new URLSearchParams(window.location.search).get("view") === "landing";
-  const autoAuthShownRef = useRef(false);
-  useEffect(() => {
-    if (!forceLanding) return;
-    if (autoAuthShownRef.current) return;
-    if (route.view !== "home" || entryState !== "idle") return;
-    if (identityStatus !== "anonymous") return;
-    autoAuthShownRef.current = true;
-    useIdentityStore.getState().openDialog("login");
-  }, [identityStatus, route, entryState, forceLanding]);
 
-  // 游客通道：本会话内免登录进入首屏落地页（sessionStorage 记忆，刷新不丢）。
-  const [guestEntered, setGuestEntered] = useState(
-    () => window.sessionStorage.getItem("weftcanvas:entry-guest:v1") === "1",
-  );
+  // Browse the gallery and work locally while identity is restored. Only the
+  // dedicated login URL waits for authentication before rendering its form.
   const enterAsGuest = () => {
-    window.sessionStorage.setItem("weftcanvas:entry-guest:v1", "1");
-    setGuestEntered(true);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("view");
+    window.history.replaceState(null, "", url);
+    setRoute({ view: "home" });
   };
-
-  // 首屏登录页：未认证（或账号服务不可用）时首页整页渲染登录面板——保留影片
-  // 背景与版式，表单为主入口，下方提供与登录同权重的「游客访问」按钮（免登录进首屏）。
-  // hydration 进行中显示轻量加载态；已认证则直接进入画布。
   const showLoginFirst =
-    route.view === "home" &&
-    entryState !== "inside" &&
-    !forceLanding &&
-    !guestEntered &&
-    (identityStatus === "anonymous" || identityStatus === "unavailable");
-  const homeAuthLoading =
-    route.view === "home" &&
-    entryState !== "inside" &&
-    !forceLanding &&
-    (identityStatus === "idle" || identityStatus === "loading");
+    loginRoute && (identityStatus === "anonymous" || identityStatus === "unavailable");
+  const homeAuthLoading = loginRoute && (identityStatus === "idle" || identityStatus === "loading");
 
   // 登录成功 → 自动进入画布，但仅限"刚从登录页走过来"的这一次；
   // 已登录用户访问 / 停在首页（项目库侧栏的「首页」链接因此能真正回首页，
   // 否则会被这里立刻弹回画布，永远回不了家）。?view=landing 预览同理不跳。
   const loginFirstShownRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (showLoginFirst) {
       loginFirstShownRef.current = true;
       return;
@@ -365,7 +340,7 @@ export function App() {
     }
     if (!loginFirstShownRef.current) return;
     loginFirstShownRef.current = false;
-    window.setTimeout(() => enterCanvasRef.current(), 250);
+    enterCanvasRef.current();
   }, [identityStatus, showLoginFirst]);
 
   // /generate/* 工作台对游客开放（与画布一致）：目录缺失时由演示目录兜底，
@@ -373,9 +348,24 @@ export function App() {
 
   // 未认证直达 /canvas 不再弹回首页：画布对匿名访客开放（本地项目 + BYOK）。
 
-  const changeDirectModality = (modality: DirectModality) => {
+  const returnHome = useCallback(() => {
+    window.history.pushState(null, "", "/");
+    setWorkspaceReady(false);
+    setCanvasBootVisible(false);
+    setEntryState("idle");
+    setRoute({ view: "home" });
+  }, []);
+
+  const changeDirectModality = (modality: DirectModality, search = "") => {
     const path = `/generate/${modality}`;
-    if (window.location.pathname !== path) window.history.replaceState(null, "", path);
+    if (window.location.pathname !== path || (search && window.location.search !== search)) {
+      if (routeRef.current.view === "home") {
+        window.history.pushState(null, "", path + search);
+        window.scrollTo({ top: 0, behavior: "instant" });
+      } else {
+        window.history.replaceState(null, "", path + search);
+      }
+    }
     setRoute({ view: "generate", modality });
   };
 
@@ -400,7 +390,7 @@ export function App() {
       >
         <PointerFeedback />
         {/* 自绘光标全局挂载：直出工作台与首页/画布共用一个实例。 */}
-        <AppCursor />
+        <AppCursor key="studio-cursor" />
         <Suspense fallback={null}>
           <AccountDataController />
         </Suspense>
@@ -411,11 +401,12 @@ export function App() {
             theme={theme}
             onToggleTheme={toggleTheme}
             onEnterCanvas={enterCanvas}
+            onReturnHome={returnHome}
           />
         </Suspense>
         {accountDialogOpen && !identitySession ? (
           <Suspense fallback={null}>
-            <AuthScreen />
+            <AuthScreen theme={theme} onToggleTheme={toggleTheme} />
           </Suspense>
         ) : accountDialogLoaded || accountDialogOpen ? (
           <Suspense fallback={<DialogLoadingState />}>
@@ -466,6 +457,7 @@ export function App() {
             workspaceReady={workspaceReady}
             onToggleTheme={toggleTheme}
             onWorkspaceReady={handleCanvasReady}
+            onReturnHome={returnHome}
             onBootFinished={finishCanvasBoot}
           />
         </Suspense>
@@ -475,7 +467,7 @@ export function App() {
           「首屏不挂、防主线程发黏」针对的是早期 DOM 逐帧跟随实现；现为
           rAF 合帧 + transform-only + 零尺寸锚点（app-cursor.css 有合成层
           断言守着），首屏成本可忽略。 */}
-      <AppCursor />
+      <AppCursor key="studio-cursor" />
       {route.view === "canvas" || accountDialogOpen ? (
         <Suspense fallback={null}>
           <AccountDataController />
@@ -484,23 +476,39 @@ export function App() {
       {route.view === "home" && entryState !== "inside" ? (
         showLoginFirst ? (
           <Suspense fallback={<RouteLoadingState label="正在打开登录页" />}>
-            <AuthScreen mandatory onStart={enterCanvas} onGuest={enterAsGuest} />
+            <AuthScreen
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              mandatory
+              onStart={enterCanvas}
+              onGuest={enterAsGuest}
+            />
           </Suspense>
         ) : homeAuthLoading ? (
           <RouteLoadingState label="正在校验登录状态" />
         ) : (
           <Suspense fallback={<RouteLoadingState label="正在打开主页" />}>
             {forceLanding ? (
-              <EntryGateLazy onEnter={enterCanvas} theme={theme} onToggleTheme={toggleTheme} />
+              <EntryGateLazy
+                onEnter={enterCanvas}
+                onOpenWorkbench={changeDirectModality}
+                theme={theme}
+                onToggleTheme={toggleTheme}
+              />
             ) : (
-              <HomeDashboardLazy onEnter={enterCanvas} theme={theme} onToggleTheme={toggleTheme} />
+              <HomeDashboardLazy
+                onEnter={enterCanvas}
+                onOpenWorkbench={changeDirectModality}
+                theme={theme}
+                onToggleTheme={toggleTheme}
+              />
             )}
           </Suspense>
         )
       ) : null}
       {accountDialogOpen && !identitySession && !showLoginFirst ? (
         <Suspense fallback={null}>
-          <AuthScreen />
+          <AuthScreen theme={theme} onToggleTheme={toggleTheme} />
         </Suspense>
       ) : accountDialogLoaded || accountDialogOpen ? (
         <Suspense fallback={<DialogLoadingState />}>

@@ -13,6 +13,7 @@ import {
   renameProjectAssetCategory,
   renameProjectAssetItem,
   saveProjectAssetFromMedia,
+  insertProjectMediaCaptures,
   saveProjectPromptAsset,
   setProjectAssetItemCategory,
   type ProjectAssetCategory,
@@ -20,7 +21,9 @@ import {
   type ProjectAssetKind,
 } from "../lib/asset-library-store";
 import { collectCanvasMediaCaptures, projectAssetKindOfMedia } from "../lib/project-asset-capture";
+import { isLibraryOriginMedia } from "../lib/canvas-asset-drag";
 import type { CanvasMedia } from "@weftcanvas/contracts";
+import { workspaceMediaGestureActive } from "../lib/server-media-cache";
 import { useCanvasStore } from "./canvas-store";
 import { useToastStore } from "./toast-store";
 
@@ -313,7 +316,18 @@ export function startProjectAssetAutoCapture() {
       void seedScope(state.projectId);
       return;
     }
-    scheduleCaptureScan(state.projectId);
+    if (state.nodes === previous.nodes) return;
+    // Ignore selection, dimensions, positions, undo metadata and save-state
+    // notifications. Only new media or an edited pending prompt need a scan.
+    const changed = state.nodes.some((node, index) => {
+      const before = previous.nodes[index];
+      if (before === node || !node.data.media) return false;
+      return (
+        node.data.media !== before?.data.media ||
+        (node.data.body !== before?.data.body && captureQueue.has(node.data.media.id))
+      );
+    });
+    if (changed) scheduleCaptureScan(state.projectId);
   });
 }
 
@@ -348,45 +362,61 @@ function scheduleCaptureScan(scopeId: string) {
   const canvas = useCanvasStore.getState();
   for (const capture of collectCanvasMediaCaptures(canvas.nodes)) {
     if (knownSourceIds.has(capture.media.id)) continue;
+    // 从资产库/卡片库拖进画布的媒体本来就在库里：落点节点不是"新素材"，
+    // 自动收集不该再收一份（否则每拖一次，工作资产库就多出一条）。
+    if (isLibraryOriginMedia(capture.media.id)) continue;
     captureQueue.set(capture.media.id, capture);
   }
-  if (!captureQueue.size) return;
-  if (captureTimer !== null) return;
+  scheduleCaptureFlush();
+}
+
+let captureRunning = false;
+
+function scheduleCaptureFlush(delay = CAPTURE_DEBOUNCE_MS) {
+  if (!captureQueue.size || captureRunning || captureTimer !== null) return;
   captureTimer = window.setTimeout(() => {
     captureTimer = null;
     void flushCaptureQueue();
-  }, CAPTURE_DEBOUNCE_MS);
+  }, delay);
 }
 
 async function flushCaptureQueue() {
-  const scopeId = useCanvasStore.getState().projectId;
-  if (!captureQueue.size) return;
-  if (seededScopeId !== scopeId) {
-    captureQueue.clear();
+  const scopeId = seededScopeId;
+  if (!scopeId || !seedReady || !captureQueue.size) return;
+  const canWrite = () => seededScopeId === scopeId && seedReady && !workspaceMediaGestureActive();
+  if (!canWrite()) {
+    scheduleCaptureFlush(180);
     return;
   }
-  const entries = [...captureQueue.values()];
-  captureQueue.clear();
+  captureRunning = true;
   let captured = 0;
-  // 音频没有专属堆放区：归「声音资产」，被删了就落未分类（每次收集时现查，不缓存）。
-  const categories = await listProjectAssetCategories(scopeId);
-  for (const entry of entries) {
-    try {
-      await saveProjectAssetFromMedia(scopeId, {
-        media: entry.media,
-        kind: entry.kind,
-        name: entry.prompt,
-        prompt: entry.prompt,
-        categoryId: captureCategoryId(entry.kind, categories),
-        source: "canvas",
-      });
-      knownSourceIds.add(entry.media.id);
-      captured += 1;
-    } catch {
-      // 单个入库失败不阻断其余资产，也不弹打扰。
+  try {
+    const categories = await listProjectAssetCategories(scopeId);
+    while (canWrite() && captureQueue.size) {
+      // Small transactions leave a gap for input, including between batches
+      // of a large imported board. No per-asset scan of the complete library.
+      const batch = [];
+      for (const entry of captureQueue.values()) {
+        batch.push({ ...entry, categoryId: captureCategoryId(entry.kind, categories) });
+        if (batch.length === 12) break;
+      }
+      const inserted = await insertProjectMediaCaptures(scopeId, batch, canWrite);
+      if (inserted === null || seededScopeId !== scopeId) break;
+      for (const { media } of batch) {
+        knownSourceIds.add(media.id);
+        captureQueue.delete(media.id);
+      }
+      captured += inserted;
     }
+  } catch {
+    // An unavailable or full database must not become a permanent retry loop.
+    // A future scan can rediscover all uncommitted sources from the graph.
+    if (scopeId === seededScopeId) captureQueue.clear();
+  } finally {
+    captureRunning = false;
+    if (captured && seededScopeId === scopeId) notifyExternalCapture(scopeId, captured);
+    scheduleCaptureFlush(180);
   }
-  if (captured) notifyExternalCapture(scopeId, captured);
 }
 
 function errorMessage(cause: unknown, fallback: string) {

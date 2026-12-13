@@ -16,6 +16,7 @@ import { buildAgentTextModels, createStationTextPricingLookup } from "./agent/te
 import { WeftcanvasCatalogAdapter } from "./catalog/adapter.js";
 import { JsonModelOverrideStore } from "./catalog/overrides.js";
 import { JsonAnnouncementStore } from "./announcements/store.js";
+import { JsonSiteChangeStore } from "./site-changes/store.js";
 import { FileAgentSkillStore } from "./skills/store.js";
 import { toPublicCatalogView } from "./catalog/public-view.js";
 import { GenerationQuoteService } from "./catalog/quote.js";
@@ -38,6 +39,7 @@ import { MediaMultipartService } from "./media/multipart-service.js";
 import { createMediaObjectStore, maintainMediaObjectStore } from "./media/object-store-factory.js";
 import { PostgresMediaMultipartUploadStore } from "./media/postgres-multipart-store.js";
 import { PostgresMediaMetadataStore } from "./media/postgres-store.js";
+import { PostgresShowcaseStore } from "./media/showcase-store.js";
 import { MediaService } from "./media/service.js";
 import { CloudResourceService } from "./media/cloud-resource-service.js";
 import { SignedMediaAccess } from "./media/signed-access.js";
@@ -58,6 +60,8 @@ import { CloudProjectCollaborationService } from "./project/collaboration-servic
 import { PostgresCloudProjectCollaborationStore } from "./project/postgres-collaboration-store.js";
 import { PostgresCollaborationSeatEntitlementResolver } from "./project/collaboration-seat-entitlements.js";
 import { assembleProviderServices, resolveProviderPlan } from "./spi/assembly.js";
+import { readUpstreamEnv } from "./spi/upstream-env.js";
+import { RelayUpstreamKeyStore } from "./admin/upstream-key-store.js";
 import type { GenerationProvider, HostedAccountProvider } from "./spi/types.js";
 
 const port = readPort(process.env.PORT, 8787);
@@ -83,6 +87,10 @@ const modelOverrides = new JsonModelOverrideStore(
 // 没配密钥时管理面 404（公告照常为空，不影响画布）。
 const announcements = new JsonAnnouncementStore(
   resolve(process.env.ANNOUNCEMENTS_PATH || ".data/announcements.json"),
+);
+// 画布「站内变动」：模型上下架 / 调价的时间线快照 + 公告合并。
+const siteChanges = new JsonSiteChangeStore(
+  resolve(process.env.SITE_CHANGES_PATH || ".data/site-changes.json"),
 );
 // 用户自导入的 Agent 技能：文件存储，一个 owner 一个目录、一个技能一个目录。
 const agentSkills = new FileAgentSkillStore({
@@ -360,10 +368,24 @@ const opsAdminSecret =
   process.env.CANVAS_OPS_ADMIN_SECRET?.trim() ||
   process.env.MODEL_OVERRIDES_ADMIN_SECRET?.trim() ||
   "";
+// 上游模型令牌（按模型配 key）：画布只代理，令牌由 provider 保存和使用。
+// 缺一把上游运营密钥就没有任何东西可代理，端点整体 404。
+const upstreamKeys = (() => {
+  const secret = readUpstreamEnv(process.env).adminSecret;
+  if (!secret) return undefined;
+  const apiBaseUrl = readUpstreamEnv(process.env).apiBaseUrl;
+  if (!apiBaseUrl) return undefined;
+  return new RelayUpstreamKeyStore({ apiBaseUrl, adminSecret: secret });
+})();
 const opsService = pool
   ? new CanvasOpsService({
       store: new PostgresOpsStore(pool),
       ...(modelHealthProvider ? { modelHealth: modelHealthProvider } : {}),
+      // 托管任务存在 provider 自己的存储里（不是 canvas_generation_jobs 通用表），
+      // 由 provider 提供只读清单；dev-test 没有这个方法，后台就不显示。
+      ...(generation?.listOpsJobs
+        ? { listHostedJobs: generation.listOpsJobs.bind(generation) }
+        : {}),
       readCatalogStatus: async () => {
         const snapshot = await catalog.getCatalog({ includeOverrides: false }).catch(() => null);
         return snapshot
@@ -431,14 +453,19 @@ const app = createApiApp({
   identity,
   entitlements: cloudProjectEntitlements,
   media,
+  showcase: pool && media ? new PostgresShowcaseStore(pool) : undefined,
   cloudResources: cloudResourceService,
   // 模型成功率来自本服务真实生成任务；无库时目录不带 health。
   ...(modelHealthProvider ? { modelHealth: modelHealthProvider } : {}),
   ...(opsService ? { ops: opsService } : {}),
   ...(opsService && opsAdminSecret ? { opsAdminSecret } : {}),
+  // 上游模型令牌配置面：需要画布运营密钥（鉴权）与上游运营密钥（代理）同时具备。
+  ...(upstreamKeys && opsAdminSecret ? { upstreamKeys } : {}),
   // 站点公告：公开读永远可用；写入面跟随运营密钥（缺省已回落到模型密钥）。
   announcements,
   ...(opsAdminSecret ? { announcementsAdminSecret: opsAdminSecret } : {}),
+  // 画布站内变动：与公告同一条时间线，模型/价格 diff 自动记录。
+  siteChanges,
   // 用户自导入的技能：只服务登录会话本人。
   agentSkills,
   multipartMedia,

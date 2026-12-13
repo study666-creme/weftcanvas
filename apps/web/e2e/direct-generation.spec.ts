@@ -507,8 +507,12 @@ test("image picker groups universal and banana models with English banana varian
   const menu = page.locator(".wc-cat-select-menu");
   await expect(menu).toBeVisible();
   const tabs = menu.getByRole("tab");
-  await expect(tabs).toHaveText(["香蕉", "全能模型2"]);
-  await menu.getByRole("tab", { name: "香蕉" }).click();
+  await expect(tabs).toHaveCount(3);
+  await expect(tabs.nth(0)).toHaveAccessibleName("全部");
+  await expect(tabs.nth(1)).toHaveAccessibleName("Gemini");
+  await expect(tabs.nth(2)).toHaveAccessibleName("OpenAI");
+  await expect(tabs.locator("i")).toHaveText(["6", "5", "1"]);
+  await menu.getByRole("tab", { name: "Gemini" }).click();
   const options = menu.getByRole("option");
   await expect(options).toHaveCount(5);
   await expect(options).toContainText([
@@ -673,7 +677,8 @@ test("standalone image generation submits without canvas nodes and previews the 
   await page.screenshot({ path: testInfo.outputPath("direct-image-result.png"), fullPage: false });
   await page.getByRole("button", { name: "删除图片结果" }).click();
   await expect(page.locator("[data-direct-generation] img[alt='生成的图片结果']")).toHaveCount(0);
-  await expect.poll(() => hasCachedMedia(page, "media-image")).toBe(true);
+  // 删除结果也释放资产库副本与媒体缓存。上面已断言正常刷新时保留。
+  await expect.poll(() => hasCachedMedia(page, "media-image")).toBe(false);
   await page.reload();
   await expect(page.getByRole("button", { name: "删除图片结果" })).toHaveCount(0);
   await expect(page.locator("[data-direct-generation] img[alt='生成的图片结果']")).toHaveCount(0);
@@ -693,6 +698,19 @@ test("standalone image generation submits without canvas nodes and previews the 
     mimeType: "image/png",
   });
 });
+
+// Exercise the actual result component using the isolated job/media fixtures.
+// There are no demonstration tiles in a fresh account.
+async function showTestResult(page: Page) {
+  const studio = page.locator("[data-direct-generation]");
+  await expect(studio.locator(".wc-direct-result-blank")).toBeVisible();
+  await studio.locator("[data-direct-prompt]").fill("一座被雨水照亮的未来城市");
+  await expect(studio.locator(".wc-direct-submit")).toBeEnabled();
+  await studio.locator(".wc-direct-submit").click();
+  const image = studio.locator("img[alt='生成的图片结果']").first();
+  await expect(image).toBeVisible();
+  return image;
+}
 
 test("workbench sizes to the composer and remembers the result column arrangement", async ({
   page,
@@ -726,6 +744,7 @@ test("workbench sizes to the composer and remembers the result column arrangemen
   expect(hdMetrics.scrollHeight).toBeLessThanOrEqual(hdMetrics.clientHeight + 1);
   await page.setViewportSize({ width: 1440, height: 900 });
 
+  await showTestResult(page);
   const gallery = studio.locator(".wc-direct-result-gallery").first();
   // repeat(N, minmax(0,1fr)) 解析成 N 段像素值，段数即列数。
   const columnCount = () =>
@@ -931,6 +950,7 @@ test("music and TTS models expose only creative audio controls", async ({ page }
   // TTS：音色是下拉（长枚举），不是几十个芯片；JSON 形态的字段不暴露。
   await studio.getByRole("button", { name: "模型" }).click();
   const menu = page.locator(".wc-cat-select-menu");
+  await menu.getByRole("tab", { name: "Gemini" }).click();
   await menu.getByRole("option", { name: /Gemini 语音合成 TTS/ }).click();
   const voice = studio.getByRole("button", { name: "语音配置" });
   await expect(voice).toBeVisible();
@@ -963,16 +983,7 @@ test("single-column results show the whole artwork with prompt and actions in vi
 
   const studio = page.locator("[data-direct-generation]");
   await studio.getByRole("radio", { name: "单列排列" }).click();
-  // 示例卡自带声明画幅；真实结果是原图比例，这里把示例画幅撤掉来模拟真实结果。
-  await studio
-    .locator(".wc-direct-result-media")
-    .first()
-    .evaluate((media) => {
-      media.removeAttribute("data-sample-ratio");
-      (media as HTMLElement).style.aspectRatio = "";
-    });
-  const image = studio.locator(".wc-direct-result-media img").first();
-  await expect(image).toBeVisible();
+  const image = await showTestResult(page);
 
   // 换成 3:4 竖图：高图要按可用高度收敛，整张图与按钮同屏。
   await image.evaluate(async (element) => {
@@ -1020,8 +1031,9 @@ test("single-column results show the whole artwork with prompt and actions in vi
 
   const tile = studio.locator(".wc-direct-result-tile").first();
   await expect(tile.locator(".wc-direct-result-caption")).toBeVisible();
-  await expect(tile.locator(".wc-direct-result-controls button")).toHaveCount(3);
-  await expect(tile.locator(".wc-direct-result-controls button").first()).toBeVisible();
+  await expect(tile.getByRole("button", { name: "复用提示词" })).toBeVisible();
+  await expect(tile.getByRole("link", { name: "下载图片" })).toBeVisible();
+  await expect(tile.getByRole("button", { name: "复用参考图" })).toHaveCount(0);
 });
 
 test("single-column wide results fill the panel width", async ({ page }) => {
@@ -1032,14 +1044,20 @@ test("single-column wide results fill the panel width", async ({ page }) => {
 
   const studio = page.locator("[data-direct-generation]");
   await studio.getByRole("radio", { name: "单列排列" }).click();
-  // 第二个示例是 16:9：宽图应当铺满面板宽度，同时整张可见。
-  const wide = studio.locator('.wc-direct-result-media[data-sample-ratio="16 / 9"]').first();
+  const wide = await showTestResult(page);
+  await wide.evaluate(async (element) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1920;
+    canvas.height = 1080;
+    (element as HTMLImageElement).src = canvas.toDataURL("image/png");
+    await (element as HTMLImageElement).decode();
+  });
   await wide.scrollIntoViewIfNeeded();
   await expect(wide).toBeVisible();
 
   const metrics = await studio.evaluate((root) => {
     const stage = root.querySelector(".wc-direct-result-stage")!.getBoundingClientRect();
-    const media = root.querySelector('.wc-direct-result-media[data-sample-ratio="16 / 9"]')!;
+    const media = root.querySelector(".wc-direct-result-media img")!;
     const rect = media.getBoundingClientRect();
     return {
       widthRatio: rect.width / stage.width,
@@ -1050,27 +1068,35 @@ test("single-column wide results fill the panel width", async ({ page }) => {
   expect(metrics.heightRatio).toBeLessThan(1);
 });
 
-test("single-column samples preview the common aspect ratios", async ({ page }) => {
+test("single-column user results respect all common aspect ratios", async ({ page }) => {
   await mockDirectApis(page);
   await skipOnboardingTour(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/generate/image");
-
-  const studio = page.locator("[data-direct-generation]");
-  await studio.getByRole("radio", { name: "单列排列" }).click();
-  await expect(studio.locator(".wc-direct-result-media[data-sample-ratio]").first()).toBeVisible();
-
-  const ratios = await studio
-    .locator(".wc-direct-result-media[data-sample-ratio]")
-    .evaluateAll((nodes) =>
-      nodes.map((node) => {
-        const rect = node.getBoundingClientRect();
-        return Number((rect.width / rect.height).toFixed(2));
-      }),
+  const image = await showTestResult(page);
+  await page.getByRole("radio", { name: "单列排列" }).click();
+  for (const [w, h] of [
+    [1, 1],
+    [16, 9],
+    [9, 16],
+    [4, 3],
+    [3, 4],
+    [3, 2],
+  ] as const) {
+    const ratio = await image.evaluate(
+      async (node, [width, height]) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = width! * 160;
+        canvas.height = height! * 160;
+        const img = node as HTMLImageElement;
+        img.src = canvas.toDataURL("image/png");
+        await img.decode();
+        const rect = img.getBoundingClientRect();
+        return rect.width / rect.height;
+      },
+      [w, h],
     );
-  // 常见画幅都要能看到：1:1、16:9、9:16、4:3、3:4、3:2。
-  for (const expected of [1, 1.78, 0.56, 1.33, 0.75, 1.5]) {
-    expect(ratios.some((ratio) => Math.abs(ratio - expected) < 0.03)).toBe(true);
+    expect(Math.abs(ratio - w / h)).toBeLessThan(0.03);
   }
 });
 
@@ -1298,7 +1324,7 @@ test("standalone video generation uploads server references and renders a cached
   await expect(
     page.locator("[data-direct-generation] .wc-direct-result-media--video video"),
   ).toHaveCount(0);
-  await expect.poll(() => hasCachedMedia(page, "media-video")).toBe(true);
+  await expect.poll(() => hasCachedMedia(page, "media-video")).toBe(false);
   await page.reload();
   await expect(page.getByRole("button", { name: "删除视频结果" })).toHaveCount(0);
   await expect(
@@ -1600,7 +1626,7 @@ test("standalone video generation opens in video mode and stays within the mobil
   await expect(canvasLinkIcon).toBeVisible();
   await expect(canvasLinkIcon).toHaveCSS("display", "block");
   // 浅色主题下主按钮是近黑实心，图标用浅色（--wc-workbench-cta-icon 的白天值）。
-  await expect(canvasLinkIcon).toHaveCSS("color", "rgb(207, 214, 202)");
+  await expect(canvasLinkIcon).toHaveCSS("color", "rgb(255, 255, 255)");
 
   const imageTab = studio.getByRole("tab", { name: /图片生成/ });
   await expect(imageTab).toBeVisible();
@@ -1693,4 +1719,266 @@ test("live long-form video capabilities keep their catalog duration and material
   await thirty.scrollIntoViewIfNeeded();
   await thirty.click();
   await expect(thirty).toHaveAttribute("aria-checked", "true");
+});
+
+test("55 条视频线路在短窗口可以逐项选择，切分组和搜索不会发起生成", async ({ page }, info) => {
+  const routes = [
+    "S-2.0-Fast",
+    "S-2.0-Mini",
+    "S-2.5-Flash",
+    "S-2.0-Fast-官转-线路八",
+    "S-2.0-官转",
+    "S-2.5-官转",
+    "S-2.0-官转-线路四",
+    "S-2.0fast-纯血",
+    "S-2.0fast满血-线路四",
+    "S-2.5-官转-线路四",
+    "S-2.5-线路四",
+    "S-2.5-Flash-官转-线路四",
+    "S-2.5-flash-线路四",
+    "S-2.5满血-线路五",
+    "S-2.5满血-flash",
+    "S-2.5特价-线路四",
+  ];
+  const families = [
+    "happywan",
+    "wan3.0",
+    "minimax",
+    "kling",
+    "grok",
+    "gemini",
+    "Vidu",
+    "muse",
+    "other",
+  ];
+  const ids = [
+    ...routes,
+    ...Array.from({ length: 39 }, (_, i) => families[i % families.length] + "-" + i),
+  ];
+  const { readSubmission } = await mockDirectApis(page, {
+    video: ids.map((id, order) => ({ ...model("video"), id, label: id, order })),
+  });
+  await skipOnboardingTour(page);
+  await page.setViewportSize({ width: 1234, height: 548 });
+  await page.goto("/");
+  await page.getByRole("tab", { name: "视频生成" }).click();
+  const trigger = page.locator(".wc-home-composer .wc-cat-select-trigger");
+  await trigger.click();
+  const menu = page.locator(".wc-generation-picker");
+  const options = menu.getByRole("option");
+  await expect(options).toHaveCount(55);
+  const tabs = menu.getByRole("tab");
+  const labels = await tabs.allTextContents();
+  expect(labels).toHaveLength(10);
+  const vendors = menu.getByRole("tablist", { name: "模型厂商" });
+  const clippedLabels = () =>
+    vendors
+      .locator("button > span:not(.wc-vendor-icon)")
+      .evaluateAll((names) =>
+        names.filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent),
+      );
+  await expect(vendors).toHaveAttribute("aria-orientation", "vertical");
+  expect(await clippedLabels()).toEqual([]);
+  expect(await vendors.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(tabs.last()).toBeInViewport({ ratio: 1 });
+  const firstRow = await options.evaluateAll((nodes) =>
+    nodes.slice(0, 2).map((node) => node.getBoundingClientRect().top),
+  );
+  expect(firstRow[0]).toBe(firstRow[1]);
+  const found = new Set<string>();
+  for (let i = 1; i < labels.length; i++) {
+    const tab = tabs.nth(i);
+    await tab.click();
+    await expect(tab).toBeInViewport();
+    await expect(options.first()).toBeInViewport();
+    expect(await menu.locator(".wc-cat-select-options").evaluate((el) => el.scrollTop)).toBe(0);
+    for (const value of await options.evaluateAll((nodes) =>
+      nodes.map((el) => el.getAttribute("title")!),
+    ))
+      found.add(value);
+    await options.last().scrollIntoViewIfNeeded();
+  }
+  expect([...found].sort()).toEqual([...ids].sort());
+  await menu.getByRole("tab", { name: /即梦 Seedance/ }).click();
+  await expect(options).toHaveCount(16);
+  expect(await clippedLabels()).toEqual([]);
+  await page.screenshot({ path: info.outputPath("short-picker.png") });
+  const input = menu.getByRole("textbox", { name: "搜索全部模型" });
+  await input.fill("grok");
+  await expect(menu.getByRole("tab", { name: "全部" })).toHaveAttribute("aria-selected", "true");
+  await expect(options.first()).toContainText("grok");
+  await input.fill("Seedance 2.5 Flash 线路四");
+  await expect(options).toHaveCount(2);
+  await input.fill("no-match");
+  await expect(menu).toContainText("没有匹配的模型");
+  await input.press("Escape");
+  await expect(options).toHaveCount(55);
+  await input.fill("即梦 Mini");
+  await expect(options).toHaveCount(1);
+  await input.press("Enter");
+  await expect(options.first()).toBeFocused();
+  await options.first().press("Enter");
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toContainText("S-2.0-Mini");
+  await trigger.click();
+  await expect(options).toHaveCount(55);
+  await page.setViewportSize({ width: 390, height: 760 });
+  await expect(vendors).toHaveAttribute("aria-orientation", "horizontal");
+  expect(await clippedLabels()).toEqual([]);
+  await menu.getByRole("tab", { name: "其他" }).click();
+  await expect(options.first()).toContainText("other");
+  await menu.getByRole("tab", { name: /即梦 Seedance/ }).click();
+  await expect(options).toHaveCount(16);
+  await expect(options.first()).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  expect(readSubmission()).toBeFalsy();
+});
+
+test("工作台选中的长模型说明不能挤出卡片，切换主题和选项仍保持三列", async ({ page }, info) => {
+  const models = ["H3 动作迁移", "H3 视频超分", "S-2.5-Flash-官转-线路四"].map((label, order) => ({
+    ...model("video"),
+    label,
+    id: label,
+    description:
+      "竖屏 | 2-15秒 | 参考图与视频 | 12秒以内 720×1280 | 默认声音取自视频 | 一条视频".repeat(3),
+    order,
+  }));
+  const { readSubmission } = await mockDirectApis(page, { video: models });
+  await skipOnboardingTour(page);
+  await page.setViewportSize({ width: 1223, height: 583 });
+  await page.addInitScript(() => {
+    localStorage.setItem("weftcanvas:theme", "light");
+    localStorage.setItem("weftcanvas:theme-mode", "manual");
+  });
+  await page.goto("/generate/video");
+  const trigger = page.locator(".wc-direct-studio .wc-cat-select-trigger");
+  const picker = page.locator(".wc-generation-picker");
+  const check = async () => {
+    await trigger.click();
+    const selected = picker.locator('[role="option"][aria-selected="true"]');
+    await expect(selected).toHaveCSS("display", "grid");
+    await expect(selected).toBeInViewport();
+    const overflow = await picker.getByRole("option").evaluateAll((cards) =>
+      cards
+        .filter((card) => {
+          const box = card.getBoundingClientRect();
+          const detail = card.querySelector("small")!.getBoundingClientRect();
+          return (
+            detail.left < box.left ||
+            detail.right > box.right ||
+            card.scrollWidth > card.clientWidth + 1
+          );
+        })
+        .map((card) => card.title),
+    );
+    expect(overflow).toEqual([]);
+    expect(
+      await selected.evaluate(
+        (card) => getComputedStyle(card).gridTemplateColumns.split(" ").length,
+      ),
+    ).toBe(3);
+  };
+  await expect(trigger).toContainText("H3");
+  await check();
+  await page.screenshot({ path: info.outputPath("studio-picker-light.png") });
+  await picker.getByRole("option", { name: /S-2.5-Flash/ }).click();
+  await expect(trigger).toContainText("线路四");
+  await page.getByRole("button", { name: /切换到深色模式/ }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.setViewportSize({ width: 390, height: 810 });
+  await check();
+  await page.screenshot({ path: info.outputPath("studio-picker-narrow.png") });
+  expect(readSubmission()).toBeNull();
+});
+
+test("历史视频只请求视口附近的预览，滚动后释放旧解码器且复用提示词不丢记录", async ({ page }) => {
+  const { readSubmission } = await mockDirectApis(page);
+  await skipOnboardingTour(page);
+  await page.setViewportSize({ width: 1223, height: 583 });
+  const jobs = Array.from({ length: 40 }, (_, index) => {
+    const createdAt = new Date(now.getTime() - index * 1000).toISOString();
+    const modelId = "home-video";
+    const modelLabel = "首页视频模型";
+    return {
+      schemaVersion: 1,
+      version: 1,
+      id: `job-history-${index}`,
+      projectId: "home-direct-generation",
+      nodeId: "home-direct-video",
+      modelId,
+      modelLabel,
+      modality: "video",
+      parameters: { prompt: `视频镜头 ${index}` },
+      status: "completed",
+      progress: 100,
+      quote: {
+        id: `quote-${index}`,
+        modelId,
+        modelLabel,
+        modality: "video",
+        quantity: 1,
+        normalizedParameters: {},
+        creditMicros: 1000000,
+        credits: "1",
+        yuanMicros: 10000,
+        yuan: "0.01",
+        estimated: false,
+        pricingUnit: "second",
+        catalogVersion: "catalog-1",
+        capabilityVersion: "capability-1",
+        pricingVersion: "pricing-1",
+        expiresAt,
+      },
+      artifacts: [
+        {
+          id: `artifact-${index}`,
+          kind: "video",
+          mediaId: `history-${index}`,
+          name: `result-${index}.mp4`,
+          mimeType: "video/mp4",
+          size: generatedVideoFixture.byteLength,
+          duration: 4.086009,
+          createdAt,
+        },
+      ],
+      error: null,
+      createdAt,
+      updatedAt: createdAt,
+      startedAt: createdAt,
+      completedAt: createdAt,
+    };
+  });
+  await page.route("**/api/v1/generation-jobs?**", (route) =>
+    route.fulfill({ json: { ok: true, data: jobs } }),
+  );
+  const requested = new Set<string>();
+  await page.route("**/api/v1/media/history-*/content*", (route) => {
+    requested.add(new URL(route.request().url()).pathname);
+    return route.fulfill({ body: generatedVideoFixture, contentType: "video/mp4" });
+  });
+  await page.goto("/generate/video");
+  const gallery = page.locator(".wc-direct-result-gallery");
+  const cards = gallery.locator("figure.is-video");
+  await expect(cards).toHaveCount(40);
+  await expect(cards.first().locator("video")).toHaveAttribute("src", /history-0\/content/);
+  await expect(cards.first().locator(".is-ready")).toHaveCount(1);
+  await expect(cards.last().locator("video")).toHaveCount(0);
+  const initially = requested.size;
+  expect(initially).toBeGreaterThan(0);
+  expect(initially).toBeLessThan(16);
+  await page.locator("[data-direct-prompt]").fill("正在编辑的提示词");
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards.last().locator(".is-ready")).toHaveCount(1);
+  await expect(cards.first().locator("video")).toHaveCount(0);
+  await expect(cards.last().getByRole("button", { name: "下载视频" })).toBeEnabled();
+  const decoders = await gallery.locator("video").count();
+  expect(decoders).toBeLessThan(16);
+  console.log("40 videos: initial unique reads", initially, "mounted at end", decoders);
+  await cards.last().getByRole("button", { name: "复用提示词" }).click();
+  await expect(page.locator("[data-direct-prompt]")).toHaveValue("视频镜头 39");
+  await cards.first().scrollIntoViewIfNeeded();
+  await expect(cards.first().locator(".is-ready")).toHaveCount(1);
+  await expect(cards).toHaveCount(40);
+  expect(readSubmission()).toBeNull();
 });

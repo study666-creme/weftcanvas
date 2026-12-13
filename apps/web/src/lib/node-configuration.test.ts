@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { createCanvasEdge, createCanvasNode } from "./node-factory";
-import { findConfigurationSource, syncConfigurationTargets } from "./node-configuration";
+import {
+  findConfigurationSource,
+  syncAllConfigurationTargets,
+  syncConfigurationTargets,
+} from "./node-configuration";
 
 describe("node configuration", () => {
   it("finds a matching direct configuration source", () => {
@@ -68,6 +72,23 @@ describe("node configuration", () => {
     const edges = [createCanvasEdge(first.id, image.id), createCanvasEdge(latest.id, image.id)];
 
     expect(findConfigurationSource(image.id, [first, latest, image], edges)?.id).toBe(latest.id);
+  });
+
+  it("repairs only stale targets once, using the last compatible source", () => {
+    const config = createCanvasNode("config", { x: 0, y: 0 }, { config: { modality: "image" } });
+    const last = createCanvasNode("config", { x: 0, y: 100 }, { config: { modality: "image" } });
+    const image = createCanvasNode("image", { x: 400, y: 0 });
+    last.data.generation.parameters = { ratio: "16:9", nested: { a: 1, b: ["one"] } };
+    const edges = [createCanvasEdge(config.id, image.id), createCanvasEdge(last.id, image.id)];
+    const nodes = [config, last, image];
+    const repaired = syncAllConfigurationTargets(nodes, edges);
+    expect(repaired).not.toBe(nodes);
+    expect(repaired[0]).toBe(config);
+    expect(repaired[1]).toBe(last);
+    expect(repaired[2]?.data.generation.parameters).toEqual(last.data.generation.parameters);
+    expect(repaired[2]?.data.generation.parameters).not.toBe(last.data.generation.parameters);
+    expect(syncAllConfigurationTargets(repaired, edges)).toBe(repaired);
+    expect(syncConfigurationTargets(repaired, edges, config.id)).toBe(repaired);
   });
 
   it("copies reusable settings without overwriting target job state", () => {

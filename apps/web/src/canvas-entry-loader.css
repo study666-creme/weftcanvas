@@ -21,8 +21,8 @@
   opacity: 1;
   transform: scale(1);
   transition:
-    opacity 320ms ease,
-    transform 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
+    opacity 160ms ease,
+    transform 170ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
 .wc-canvas-entry-loader::before {
@@ -170,8 +170,9 @@
   height: 100%;
   background: var(--wc-text);
   box-shadow: 0 0 12px color-mix(in srgb, var(--wc-text) 40%, transparent);
-  transform-origin: 0 50%;
-  transition: width 40ms linear;
+  width: 100%;
+  transform-origin: left;
+  transition: transform 160ms var(--wc-transition-ease);
 }
 
 .wc-canvas-entry-loader-status {

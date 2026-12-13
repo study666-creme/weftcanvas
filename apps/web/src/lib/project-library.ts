@@ -125,6 +125,24 @@ export function writeProject(
   return project;
 }
 
+// A failed import must not leave a discoverable project whose staged files
+// will be removed by the importer. Preserve existing snapshots on any error.
+export function writeImportedProject(project: CanvasProject, storage: StorageLike = localStorage) {
+  const key = projectStorageKey(project.id);
+  if (storage.getItem(key) !== null) throw new Error("项目名称冲突，请重新导入");
+  const oldIndex = storage.getItem(PROJECT_LIBRARY_INDEX_KEY);
+  try {
+    return writeProject(project, storage);
+  } catch (error) {
+    storage.removeItem(key);
+    if (storage.getItem(PROJECT_LIBRARY_INDEX_KEY) !== oldIndex) {
+      if (oldIndex === null) storage.removeItem(PROJECT_LIBRARY_INDEX_KEY);
+      else storage.setItem(PROJECT_LIBRARY_INDEX_KEY, oldIndex);
+    }
+    throw error;
+  }
+}
+
 export function removeProject(projectId: string, storage: StorageLike = localStorage) {
   storage.removeItem(projectStorageKey(projectId));
   const next = readProjectSummaryIndex(storage).filter((item) => item.id !== projectId);
@@ -203,7 +221,7 @@ export function duplicateProjectSnapshot(
     }),
     groups: project.groups.flatMap((group) => {
       const groupNodeIds = group.nodeIds.flatMap((id) => nodeIds.get(id) ?? []);
-      return groupNodeIds.length >= 2
+      return groupNodeIds.length > 0 || group.frame
         ? [
             {
               ...structuredClone(group),

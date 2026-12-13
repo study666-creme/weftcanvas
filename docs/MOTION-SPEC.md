@@ -17,10 +17,10 @@ not a copy of any legacy CSS or TypeScript implementation.
 
 - Holding Space enters pan mode with an immediate cursor and surface response.
 - Releasing Space, losing window focus, pointer cancellation, or visibility
-  changes must always terminate pan mode.
+  changes must release the temporary gesture without unpinning the hand tool.
 - Background movement may use restrained depth cues without delaying the
   viewport transform.
-- Mobile uses deliberate two-finger pan and pinch zoom. Single-finger gestures
+- Mobile uses one-finger background pan and two-finger pinch zoom. Single-finger gestures
   must not accidentally zoom the canvas.
 
 ## Nodes and connections
@@ -39,6 +39,20 @@ not a copy of any legacy CSS or TypeScript implementation.
 - Running states may use a readable text sheen that stops when work completes.
 - Success appears only after media is validated, persisted, and renderable.
 - Error feedback belongs to the affected node and does not disturb the canvas.
+
+## Gesture budget
+
+- Prepare for an 8.33 ms refresh interval. A 60 Hz browser cannot certify 120 Hz.
+  Report actual frame intervals separately from CPU work per frame.
+- Arming the hand tool shields hit tests once. Moving the viewport suppresses
+  secondary edge effects but never hides the actual paths. A node drag updates
+  incident paths and their targets in the same frame, before durable state.
+- Keep edge crossings visible even when both endpoints are off screen. Do not
+  destroy handle measurements to save paint. Use guard bands for dense scenes.
+- No project serialization, thumbnail writes or asset indexing in a gesture.
+  Retain a usable decoded preview while its replacement loads, never across IDs.
+- Sign-in runs at most one decoder, pauses in hidden tabs and shows only a
+  still on low-power, reduced-motion or data-saving devices.
 
 ## Quality gate
 

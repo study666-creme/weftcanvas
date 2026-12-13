@@ -25,7 +25,13 @@ describe("CSS 分包契约", () => {
   it("入口只引入首屏需要的样式表", () => {
     const imports = [...MAIN.matchAll(/import\s+["']\.\/([\w.-]+\.css)["']/g)].map((m) => m[1]);
     expect(imports.sort()).toEqual(
-      ["canvas-entry-loader.css", "entry-gate.css", "styles.css", "ui-polish.css"].sort(),
+      [
+        "canvas-entry-loader.css",
+        "entry-gate.css",
+        "styles.css",
+        "studio-palette.css",
+        "ui-polish.css",
+      ].sort(),
     );
   });
 

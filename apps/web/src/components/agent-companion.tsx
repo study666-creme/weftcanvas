@@ -4,11 +4,13 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
+import { prefersInstantMotion } from "../lib/motion-preference";
 import { useAgentStore } from "../state/agent-store";
 import { useCanvasStore } from "../state/canvas-store";
 import { useUiPreferencesStore, type CompanionStyle } from "../state/ui-preferences-store";
@@ -139,19 +141,21 @@ export const AgentCompanion = memo(function AgentCompanion({
   const [dragPlacement, setDragPlacement] = useState<Placement | null>(null);
   // 被拎起来的惊慌表情在松手后保留一小会儿，不然表情收得比台词还快。
   const [startled, setStartled] = useState(false);
-  // 锚点切换（点节点、换面板）时滑过去而不是瞬移；拖拽与平移跟随不带过渡，
-  // 保证跟手。首次挂载不滑（刷新后直接从默认位落到存档锚点，不演入场动画）。
+  const startledTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(startledTimer.current), []);
+  // 鲸鱼娘用下方的合成器位移动画；其他伙伴仍沿用原有的位置过渡。
   const [moving, setMoving] = useState(false);
   const anchorMountedRef = useRef(false);
-  useEffect(() => {
-    if (!anchorMountedRef.current) {
+  useLayoutEffect(() => {
+    if (!anchorMountedRef.current || companionStyle === "whale") {
       anchorMountedRef.current = true;
+      setMoving(false);
       return;
     }
     setMoving(true);
     const timeout = window.setTimeout(() => setMoving(false), 420);
     return () => window.clearTimeout(timeout);
-  }, [anchor]);
+  }, [anchor, companionStyle]);
 
   /** 她的定位父级（.wc-app）的范围，拖拽与夹取都以此为界。 */
   const measure = useCallback(() => {
@@ -163,7 +167,7 @@ export const AgentCompanion = memo(function AgentCompanion({
       parent && typeof parent.getBoundingClientRect === "function"
         ? parent.getBoundingClientRect()
         : new DOMRect(0, 0, window.innerWidth, window.innerHeight);
-    return { bounds, width: rect.width, height: rect.height };
+    return { bounds, rect, width: rect.width, height: rect.height };
   }, []);
 
   // 趴在面板上时，面板会被别的交互挪动/改变大小：1Hz 跟一次，窗口尺寸变化立即跟。
@@ -192,25 +196,112 @@ export const AgentCompanion = memo(function AgentCompanion({
     return () => observer.disconnect();
   }, []);
 
-  /**
-   * 现在应该渲染在哪。放在 effect 里而不是渲染期直接算：
-   * 挂载后必须有一次重算，否则刷新后存的锚点不会生效（首帧 ref 还没挂上）。
-   * 拖拽中直接采用实时位置。
-   */
   const [placement, setPlacement] = useState<Placement | null>(null);
-  useEffect(() => {
+  const flightFrom = useRef<DOMRect | null>(null);
+  const promptDock = anchor?.kind === "dock" && anchor.dock === "node-prompt";
+  const [reducedMotion, setReducedMotion] = useState(prefersInstantMotion);
+
+  // 输入框先挂载，等下一帧量好节点才写入真实位置。首次定位前保留旧落点，
+  // 不读 (0, 0) 的隐藏框；换节点时同样等新框就绪，不中途飞回顶部。
+  useLayoutEffect(() => {
+    if (!promptDock || dragging) return;
+    const shell = document.querySelector(".wc-node-prompt-shell");
+    if (!shell) return;
+    const refresh = () => setDockTick((value) => value + 1);
+    const ready = new MutationObserver(refresh);
+    ready.observe(shell, { attributes: true, attributeFilter: ["data-positioned"] });
+    const settled = (event: Event) => {
+      if (event.target === shell) refresh();
+    };
+    shell.addEventListener("transitionend", settled);
+    return () => {
+      ready.disconnect();
+      shell.removeEventListener("transitionend", settled);
+    };
+  }, [anchor, promptDock, dragging]);
+
+  useLayoutEffect(() => {
+    if (dragging) {
+      if (dragPlacement !== placement) setPlacement(dragPlacement);
+      return;
+    }
+    if (promptDock) {
+      const shell = document.querySelector<HTMLElement>(".wc-node-prompt-shell");
+      if (shell && shell.dataset.positioned !== "true") return;
+    }
     const measured = measure();
     if (!measured) return;
-    setPlacement(
-      dragging && dragPlacement
-        ? dragPlacement
-        : resolveCompanionPlacement(
-            anchor,
-            { width: measured.width, height: measured.height },
-            measured.bounds,
-          ),
+    const whale = companionStyle === "whale";
+    const frameWidth =
+      whale && dockedAnchor && companionRef.current
+        ? Number.parseFloat(getComputedStyle(companionRef.current).getPropertyValue("--whale-w"))
+        : 0;
+    const next = resolveCompanionPlacement(
+      anchor,
+      // 从第一帧就按全身尺寸落位，避免先按头像瞄准，变高后再往回跳。
+      frameWidth ? { width: frameWidth + 12, height: frameWidth * 1.3333 } : measured,
+      measured.bounds,
+      whale ? 0.67 : undefined,
     );
-  }, [anchor, dockTick, dragging, dragPlacement, measure]);
+    if (
+      next?.x === placement?.x &&
+      next?.y === placement?.y &&
+      next?.dock === placement?.dock &&
+      next?.z === placement?.z &&
+      next?.hang === placement?.hang &&
+      next?.wall?.x === placement?.wall?.x
+    )
+      return;
+    const promptMove = placement?.dock === "node-prompt" || next?.dock === "node-prompt";
+    flightFrom.current = whale && promptMove && !reducedMotion ? measured.rect : null;
+    setPlacement(next);
+  }, [
+    anchor,
+    dockTick,
+    dragging,
+    dragPlacement,
+    measure,
+    companionStyle,
+    dockedAnchor,
+    promptDock,
+    placement,
+    reducedMotion,
+  ]);
+
+  // 先把按钮排在最终位置，再从屏幕上实际可见的位置做反向补偿。打断时沿用当前帧，
+  // 而不是上一次的目标点。只动 translate，不影响居中 transform、眼睛或拖拽命中区。
+  useLayoutEffect(() => {
+    const button = companionRef.current;
+    const from = flightFrom.current;
+    flightFrom.current = null;
+    if (!button || !from || dragging || reducedMotion || !button.animate) return;
+    const to = button.getBoundingClientRect();
+    const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+    const dy = from.top - to.top;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 2) return;
+    const duration = Math.min(480, 200 + distance * 0.44);
+    const move = button.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0px 0px" }], {
+      duration,
+      easing: "cubic-bezier(.32, .08, .22, 1)",
+    });
+    // 接近输入框才逐渐露出手和衣领，不把脸拉长，也不把两个朝向叠在一起。
+    const reveal =
+      placement?.ledge && to.height > from.height + 5
+        ? button
+            .querySelector(".wc-whale-figure")
+            ?.animate([{ clipPath: "inset(0 0 44% 0)" }, { clipPath: "inset(0 0 0% 0)" }], {
+              delay: duration * 0.55,
+              duration: duration * 0.45,
+              easing: "ease-in",
+              fill: "backwards",
+            })
+        : null;
+    return () => {
+      move.cancel();
+      reveal?.cancel();
+    };
+  }, [placement, dragging, reducedMotion, companionStyle]);
 
   /**
    * 「真的趴在面板上」要看**解出来的位置**，不能只看原始锚点：
@@ -261,6 +352,7 @@ export const AgentCompanion = memo(function AgentCompanion({
     if (!drag.moved) {
       drag.moved = true;
       setDragging(true);
+      window.clearTimeout(startledTimer.current);
       setStartled(true);
       sayWhaleLine({ text: whaleDraggedLine(), id: Date.now(), tone: "worry" });
     }
@@ -288,7 +380,7 @@ export const AgentCompanion = memo(function AgentCompanion({
     const drop = dragPlacement;
     setDragging(false);
     setDragPlacement(null);
-    window.setTimeout(() => setStartled(false), 900);
+    startledTimer.current = window.setTimeout(() => setStartled(false), 900);
     if (!measured || !drop) return;
 
     // 1) 拖回出生点附近 = 复位到顶部居中。
@@ -341,37 +433,40 @@ export const AgentCompanion = memo(function AgentCompanion({
     return () => window.clearTimeout(timeout);
   }, [feedPulse]);
 
-  /**
-   * 身上要不要长出来。判定全在 resolveWhaleMode 里——贴面板时**只留脑袋**
-   * （用户要的就是从墙后探出小脑袋）。这里把「真的贴着面板」解出来的 docked
-   * 传进去：只有它不是 undefined（面板确实在、位置真的算出来了）才算贴合。
-   */
-  const whaleMode = resolveWhaleMode({ activity, reaction, feedPulse, docked });
-
-  // 趴着没事干的时候她自己东张西望：正面 ↔ 侧面。
-  const [idleLook, setIdleLook] = useState(0);
   useEffect(() => {
-    if (!(docked && reaction === "idle" && activity === "idle")) {
-      setIdleLook(0);
+    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!query) return;
+    const update = () => setReducedMotion(prefersInstantMotion());
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  // 竖向抽屉始终朝着画布；趴横向面板时偶尔短暂地向左看，手仍留在面板上。
+  const [glance, setGlance] = useState(false);
+  const mayGlance =
+    companionStyle === "whale" &&
+    docked &&
+    !peeking &&
+    !reducedMotion &&
+    reaction === "idle" &&
+    activity === "idle" &&
+    !startled &&
+    !feedPulse;
+  useEffect(() => {
+    if (!mayGlance) {
+      setGlance(false);
       return;
     }
-    const timer = window.setInterval(() => setIdleLook((value) => value + 1), 22_000);
-    return () => window.clearInterval(timer);
-  }, [docked, reaction, activity]);
+    const timer = window.setTimeout(() => setGlance(!glance), glance ? 2_400 : 22_000);
+    return () => window.clearTimeout(timer);
+  }, [mayGlance, glance]);
 
-  /** 姿态：被拎起来是惊慌脸；**贴在竖直的墙上用侧身**——脸朝画布、背和长发
-   *  藏在墙后，这才是「从墙后探出头」的样子（正面贴墙只会像半个人被切掉一半，
-   *  脸也会被边缘吃掉）。趴横向面板和其余情况用正面。张望只在正面 / 侧面之间
-   *  来回，绝不转背面——歪头是活人感，背对是「这个人不在了」。 */
-  const IDLE_LOOKS: readonly WhalePose[] = ["front", "side"];
-  const whalePose: WhalePose = (() => {
-    if (startled) return "shock";
-    if (peeking) return "side";
-    if (docked && reaction === "idle" && activity === "idle") {
-      return IDLE_LOOKS[idleLook % IDLE_LOOKS.length] ?? "front";
-    }
-    return "front";
-  })();
+  const whaleMode = startled ? "full" : resolveWhaleMode({ activity, reaction, feedPulse, docked });
+  const whalePose: WhalePose = startled
+    ? "shock"
+    : peeking || (mayGlance && glance)
+      ? "side"
+      : "front";
 
   const cycleCompanionStyle = () => {
     const next = nextCompanionStyle(companionStyle);
@@ -406,7 +501,7 @@ export const AgentCompanion = memo(function AgentCompanion({
           "wc-agent-companion",
           open ? "is-open" : "",
           dragging ? "is-dragging" : "",
-          moving && !dragging ? "is-moving" : "",
+          moving && !dragging && companionStyle !== "whale" ? "is-moving" : "",
           docked && !peeking ? "is-docked" : "",
           peeking ? "is-peeking" : "",
           hanging ? "is-hanging" : "",
@@ -456,6 +551,9 @@ export const AgentCompanion = memo(function AgentCompanion({
             activity={activity}
             mode={whaleMode}
             pose={whalePose}
+            perched={docked && !peeking && !hanging}
+            feeding={feedPulse > 0}
+            reducedMotion={reducedMotion}
             quiet={recentlyTouched}
             forcedLine={forcedLine}
             onFeed={() => setFeedPulse((value) => value + 1)}

@@ -2,11 +2,15 @@ import { LoaderCircle, Network } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
+  CANVAS_BOOT_BACKGROUND_TIMEOUT_MS,
+  CANVAS_BOOT_HARD_TIMEOUT_MS,
   CANVAS_BOOT_MIN_VISIBLE_MS,
   getCanvasBootSnapshot,
   type CanvasBootCatalogStatus,
   type CanvasBootIdentityStatus,
 } from "../lib/canvas-boot";
+
+import { prefersInstantMotion } from "../lib/motion-preference";
 
 const stageCopy = {
   workspace: "构建画布视图",
@@ -32,12 +36,10 @@ export function CanvasEntryLoader({
   const resolvedWorkspaceReady = workspaceReady ?? false;
   const resolvedIdentityStatus: CanvasBootIdentityStatus = identityStatus ?? "loading";
   const resolvedCatalogStatuses: readonly CanvasBootCatalogStatus[] = catalogStatuses ?? [];
-  const resolvedOnFinished = onFinished ?? (() => undefined);
+  const [instant] = useState(prefersInstantMotion);
   const startedAtRef = useRef(Date.now());
   const highestTargetRef = useRef(8);
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [displayProgress, setDisplayProgress] = useState(8);
-  const [leaving, setLeaving] = useState(false);
   const snapshot = getCanvasBootSnapshot({
     workspaceReady: resolvedWorkspaceReady,
     identityStatus: resolvedIdentityStatus,
@@ -45,55 +47,47 @@ export function CanvasEntryLoader({
     elapsedMs,
   });
   highestTargetRef.current = Math.max(highestTargetRef.current, snapshot.targetProgress);
-  const exitReady = snapshot.canFinish && elapsedMs >= CANVAS_BOOT_MIN_VISIBLE_MS;
-  const progressGoal = exitReady ? 100 : highestTargetRef.current;
+  const exitReady = snapshot.canFinish && (instant || elapsedMs >= CANVAS_BOOT_MIN_VISIBLE_MS);
+  const displayProgress = exitReady ? 100 : highestTargetRef.current;
 
+  // The only time-dependent decisions are these three deadlines. Never wake
+  // React 25 times/s while the graph is mounting and its previews are decoding.
   useEffect(() => {
     if (exitReady) return;
-    const updateElapsed = () => setElapsedMs(Date.now() - startedAtRef.current);
-    updateElapsed();
-    const timerId = window.setInterval(updateElapsed, 40);
-    return () => window.clearInterval(timerId);
-  }, [exitReady]);
+    const deadline = [
+      CANVAS_BOOT_MIN_VISIBLE_MS,
+      CANVAS_BOOT_BACKGROUND_TIMEOUT_MS,
+      CANVAS_BOOT_HARD_TIMEOUT_MS,
+    ].find((ms) => ms > elapsedMs);
+    if (!deadline) return;
+    const id = window.setTimeout(
+      () => {
+        setElapsedMs(Math.max(deadline, Date.now() - startedAtRef.current));
+      },
+      Math.max(0, deadline - (Date.now() - startedAtRef.current)),
+    );
+    return () => window.clearTimeout(id);
+  }, [elapsedMs, exitReady]);
 
   useEffect(() => {
-    const timerId = window.setInterval(() => {
-      setDisplayProgress((current) => {
-        if (current >= progressGoal) {
-          window.clearInterval(timerId);
-          return current;
-        }
-        return Math.min(
-          progressGoal,
-          current + Math.max(1, Math.ceil((progressGoal - current) / 5)),
-        );
-      });
-    }, 32);
-    return () => window.clearInterval(timerId);
-  }, [progressGoal]);
-
-  useEffect(() => {
-    if (!exitReady) return;
-    setDisplayProgress(100);
-    const leaveTimerId = window.setTimeout(() => setLeaving(true), 180);
-    const finishTimerId = window.setTimeout(resolvedOnFinished, 520);
-    return () => {
-      window.clearTimeout(leaveTimerId);
-      window.clearTimeout(finishTimerId);
-    };
-  }, [exitReady, resolvedOnFinished]);
+    if (!exitReady || !onFinished) return;
+    if (instant) return onFinished();
+    const id = window.setTimeout(onFinished, 170);
+    return () => window.clearTimeout(id);
+  }, [exitReady, instant, onFinished]);
 
   const projectLabel = resolvedProjectName.trim() || "当前项目";
-  const statusLabel = exitReady ? "画布已就绪" : stageCopy[snapshot.stage];
-  const detailLabel = snapshot.timedOut
-    ? "画布已可用，后台能力继续同步"
+  const statusLabel =
+    exitReady && resolvedWorkspaceReady ? "画布已就绪" : stageCopy[snapshot.stage];
+  const detailLabel = !resolvedWorkspaceReady
+    ? "正在载入工作区"
     : snapshot.catalogsReady
-      ? "项目数据与创作能力已连接"
-      : `${snapshot.settledCatalogCount}/${resolvedCatalogStatuses.length} 项创作能力已连接`;
+      ? "已检查创作能力"
+      : "创作能力在后台同步";
 
   return (
     <section
-      className={`wc-canvas-entry-loader ${leaving ? "is-leaving" : ""}`}
+      className={`wc-canvas-entry-loader ${exitReady ? "is-leaving" : ""}`}
       aria-label="正在进入画布"
       aria-busy={!exitReady}
       data-stage={snapshot.stage}
@@ -133,7 +127,7 @@ export function CanvasEntryLoader({
           aria-valuenow={displayProgress}
         >
           <i>
-            <span style={{ width: `${displayProgress}%` }} />
+            <span style={{ transform: `scaleX(${displayProgress / 100})` }} />
           </i>
         </div>
         <div className="wc-canvas-entry-loader-status" aria-live="polite">
@@ -152,7 +146,7 @@ export function CanvasEntryLoader({
       </div>
 
       <footer className="wc-canvas-entry-loader-meta">
-        <span>本地项目已恢复</span>
+        <span>{resolvedWorkspaceReady ? "工作区已载入" : "正在恢复工作区"}</span>
         <span aria-hidden="true" />
         <span>准备进入工作区</span>
       </footer>

@@ -1,31 +1,15 @@
-/**
- * 画布伙伴「鲸鱼娘」（DeepSeek 娘 / 大肥鱼）。
- *
- * 造型不再用 CSS 画：用户要求一比一复刻参考图里的角色，手绘的扁平版本被否了。
- * 现在用的是三视图设定稿正面视的抠图（head.png 裁到下巴、body.png 完整全身），
- * 组件只负责在两张图之间切换和挂特效。
- *
- * 关键约束：head 与 body 同宽、都从呆毛顶端对齐——脑袋在两个档位里位置完全一致，
- * 所以「只露脑袋 → 全身跳出来」时脑袋纹丝不动，身体是从它下面长出来的。
- * body 的显示宽度乘 1.0093 是在补偿两次独立裁剪的宽度差（432 vs 436 像素），
- * 不补的话脑袋会有约 0.6px 的错位。
- *
- * 两档形态（data-whale-mode，由 resolveWhaleMode 决定）：
- *   head —— 默认，只露脑袋，体量与小熊 / 3D 机器人同级；
- *   full —— 打开抽屉或她在做动作时，全身跳出来。
- */
+/* 画布伙伴「鲸鱼娘」。头像、全身、托腮和表情共用同一张 5 × 8 透明图集。
+   每格 136 × 182，从呆毛顶端对齐。头像格下方留透明，按钮只占头像高度。 */
 
 .wc-agent-companion[data-companion-style="whale"] {
   --whale-w: 68px;
-  /* 按钮高度必须正好等于 sprite 的显示高度（head 240x182 / body 240x320）：
+  /* 按钮高度必须正好等于 可见高度（头像 0.7583 倍宽，全身 4/3 倍宽）：
      停靠时「身体与面板重叠 34%」是按按钮算的，蒙版的渐隐带是按 sprite 算的，
      两者差 1px 就会出现「悬在面板上方」的观感（已发生过的塌法）。 */
   width: calc(var(--whale-w) + 10px);
   height: calc(var(--whale-w) * 0.7583);
   top: 26px;
-  transition:
-    width 200ms ease,
-    height 200ms ease;
+  /* 命中区直接用最终尺寸。位置单独动画，不让 ResizeObserver 逐帧改落点。 */
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
@@ -46,7 +30,7 @@
   height: calc(var(--whale-w) * 1.3333);
 }
 
-.wc-agent-companion.is-dragging .wc-whale-sprite {
+.wc-agent-companion.is-dragging .wc-whale-model {
   transition: none;
   animation: wc-whale-swing 900ms ease-in-out infinite;
   filter: drop-shadow(0 14px 22px rgb(0 0 0 / 40%));
@@ -57,7 +41,7 @@
    画布深度的 transform 困在自己的层叠上下文里，它的 z(25) 和她的 z(21)
    根本不在同一个上下文里比较——去掉蒙版她整个人画在面板上面（本轮实测）。
    竖直的 Agent 抽屉没有这个坑（z72 真的盖得住），所以两边是两套做法。 */
-.wc-agent-companion.is-docked:not(.is-dragging) .wc-whale-sprite {
+.wc-agent-companion.is-docked:not(.is-dragging) .wc-whale-model {
   -webkit-mask-image: linear-gradient(to bottom, #000 0 58%, transparent 70%);
   mask-image: linear-gradient(to bottom, #000 0 58%, transparent 70%);
 }
@@ -76,16 +60,16 @@
 }
 
 /* 趴在面板上：整只微微前倾，像扒着边沿往下看。 */
-.wc-agent-companion.is-docked .wc-whale-sprite {
-  --whale-lean: -4deg;
+.wc-agent-companion.is-docked .wc-whale-model {
+  --whale-lean: -1deg;
 }
 
 /* 挂在面板下沿（顶栏等贴顶的面板）：上半身藏到面板后，只露下半身，微微后仰。
    与 is-docked 相反——那里遮底、这里遮顶。 */
-.wc-agent-companion.is-hanging:not(.is-dragging) .wc-whale-sprite {
+.wc-agent-companion.is-hanging:not(.is-dragging) .wc-whale-model {
   -webkit-mask-image: linear-gradient(to bottom, transparent 0 30%, #000 46%);
   mask-image: linear-gradient(to bottom, transparent 0 30%, #000 46%);
-  --whale-lean: 3deg;
+  --whale-lean: 1deg;
 }
 
 .wc-agent-companion.is-hanging:not(.is-dragging) .wc-whale-aura {
@@ -108,7 +92,7 @@
 }
 
 .wc-whale-aura,
-.wc-whale-sprite,
+.wc-whale-model,
 .wc-whale-glint,
 .wc-whale-fx,
 .wc-whale-fish,
@@ -128,166 +112,56 @@
   animation: wc-whale-aura 6.4s ease-in-out infinite;
 }
 
-/* 姿态的容器：常驻动画只挂在这里这一个元素上（呼吸 + 张望），
-   七张 sprite 一条动画都不跑——看不见的切片不参与合成，画布不背这个成本。
-   translate / rotate 都是合成器属性，不占主线程。 */
+/* 呼吸和表情动作只移动整个窗口；脸、五官和头发从不分层变换。 */
 .wc-whale-figure {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  animation:
-    wc-whale-bob 5.4s ease-in-out infinite,
-    wc-whale-look-around 17s ease-in-out infinite;
+  animation: wc-whale-bob 5.4s ease-in-out infinite;
 }
 
-/* --- 眨眼：左右眼各一个小窗口，盖预渲染的闭眼贴片 ----------------------- */
-
-/* 眼窗：**左右眼各一个**，裁切框按 head.png（240x182）实测眼眶换算。
-   所有系数都以 **--whale-w（显示宽）** 为分母，纵向也一样——写成「源图 y / 图高」
-   会把框推到下巴上（0.7143 × 240 = 171px 是下巴，踩过）。
-   为什么要左右分开：合成一个横跨两眼的大窗口时，覆盖会落在鼻梁上（评审实测）。
-   ⚠️ 曾经还有「眼球左右看」：在窗口里再叠一张原画并平移 ±2px。已整体删除——
-   平移的原画和窗外不动的原画在窗口边界上错位 2 显示像素（≈原画 7px），睫毛、
-   腮红、发丝全部断裂，脸沿着眼窗的矩形「裂开」；选中节点时错位被长期定格，
-   用户直接看到裂开。眨眼不走这条路：贴片是逐像素对齐的整帧替换，天然无裂。
-   眼球要再动，只能预渲染「虹膜位移」的整帧贴片（眨眼同款技术），见 handoff。 */
-.wc-whale-eyes {
-  position: absolute;
-  pointer-events: none;
-  top: calc(var(--whale-w) * 0.5125);
-  width: calc(var(--whale-w) * 0.2625);
-  height: calc(var(--whale-w) * 0.225);
-  overflow: hidden;
-}
-
-/* 窗口 = 原图 (46..108) / (119..182) x (123..176) 的裁切框，正好框住眼眶。 */
-.wc-whale-eyes[data-whale-eyes-side="left"] {
-  left: calc(50% - var(--whale-w) * 0.5 + var(--whale-w) * 0.19167);
-}
-.wc-whale-eyes[data-whale-eyes-side="right"] {
-  left: calc(50% - var(--whale-w) * 0.5 + var(--whale-w) * 0.49583);
-}
-
-/* 眨眼 = 在窗口里盖一张**预渲染的闭眼贴片**（eye-closed-left/right.png）。
-   贴片是从原画里长出来的一帧：肤色按行沿着脸部轮廓补进去（所以不会在头发上
-   盖出一块方方正正的肤色），睫毛按原画自己的线色画成下弯的弧。
-   贴片与该窗口内的原画逐像素对齐，边界就是原画自己的边界，因此不会出现
-   「肤色矩形压在头发上」那种一眼假的东西，也不会裂。 */
-.wc-whale-eyes::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
-  opacity: 0;
-}
-
-.wc-whale-eyes[data-whale-eyes-side="left"]::before {
-  background-image: url("/agent/whale-girl/eye-closed-left.png");
-}
-.wc-whale-eyes[data-whale-eyes-side="right"]::before {
-  background-image: url("/agent/whale-girl/eye-closed-right.png");
-}
-
-/* 只在正面档位眨——侧/背/惊慌档的眼眶来自别的切片，正面贴片会错位。 */
-.wc-agent-whale[data-whale-pose="front"] .wc-whale-eyes::before {
-  animation: wc-whale-blink 6.4s ease-in-out infinite;
-}
-
-/* 眨眼：贴片闪现 ≈150ms，其余时间不可见。 */
-@keyframes wc-whale-blink {
-  0%,
-  91%,
-  100% {
-    opacity: 0;
-  }
-  93.5% {
-    opacity: 1;
-  }
-  96% {
-    opacity: 0;
-  }
-}
-
-/* 好奇（选中了节点）：整只朝节点方向**刚性**平移 ≤1.5px（连同原画一起挪，
-   不会产生任何错位）+ 头部 rotate（--whale-look，幅度见 tsx 的节点注视）。
-   刚性平移和 rotate 一起构成「她朝那边看了一眼」，眼球本身不动。 */
-.wc-agent-whale[data-whale-reaction="curious"] .wc-whale-sprite {
-  translate: var(--whale-gaze, 0px) 0;
-}
-
-.wc-whale-sprite {
+.wc-whale-model {
   top: 0;
   left: calc(50% - var(--whale-w) / 2);
   width: var(--whale-w);
-  height: auto;
-  /* 倾角 = 趴面板 / 好奇 的固定倾角 + 视线跟随的动态倾角。
-     rotate 带 260ms 过渡：节点注视的方向切换是「转头」，要缓一下；
-     指针跟随的连续小步也会被它抹软（拖拽中由 .is-dragging 关掉）。 */
-  rotate: calc(var(--whale-lean, 0deg) + var(--whale-look, 0deg));
+  aspect-ratio: 68 / 91;
+  overflow: hidden;
+  rotate: var(--whale-lean, 0deg);
+  transform-origin: center 36%;
   transition:
-    opacity 200ms ease,
     rotate 260ms ease,
     translate 260ms ease;
-  transform-origin: top center;
-  /* 全部默认隐藏，由下面的姿态规则点亮。这里漏一条就会出现
-     「三张头切片全叠加、最后一张（后脑勺）永远盖在最上面」的塌法。 */
-  opacity: 0;
 }
 
-.wc-whale-sprite[data-whale-part="body"] {
-  opacity: 0;
+.wc-whale-atlas {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 500%;
+  max-width: none;
+  height: 800%;
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 
-/* 脑袋档：按姿态点亮对应的一张头部切片（**只亮一张**）。
-   四条都要在：少一条就会出现两张切片叠着、后画的那张（例如后脑勺）永远盖在上面。
-   shock 那条是「被拎起来」的惊慌脸，之前漏掉了，等于拖动时根本没有表情变化。 */
-.wc-agent-whale[data-whale-mode="head"][data-whale-pose="front"]
-  .wc-whale-sprite[data-whale-part="head"][data-whale-body-pose="front"],
-.wc-agent-whale[data-whale-mode="head"][data-whale-pose="side"]
-  .wc-whale-sprite[data-whale-part="head"][data-whale-body-pose="side"],
-.wc-agent-whale[data-whale-mode="head"][data-whale-pose="back"]
-  .wc-whale-sprite[data-whale-part="head"][data-whale-body-pose="back"],
-.wc-agent-whale[data-whale-mode="head"][data-whale-pose="shock"]
-  .wc-whale-sprite[data-whale-part="head"][data-whale-body-pose="shock"] {
-  opacity: 1;
+/* transform 选定睁眼格；独立的 translate 一步切到下一行，保留当前朝向。
+   不可线性插值，否则会短暂露出半张脸。 */
+.wc-whale-model[data-blink="true"] .wc-whale-atlas {
+  animation: wc-whale-blink 5.6s steps(1, end) infinite;
 }
 
-/* 侧面头部取景比正面窄，同宽会显得头更大，压回同一颗头的大小。 */
-.wc-agent-whale[data-whale-mode="head"]
-  .wc-whale-sprite[data-whale-part="head"][data-whale-body-pose="side"] {
-  width: calc(var(--whale-w) * 0.86);
-  left: calc(50% - var(--whale-w) * 0.43);
-}
-
-/* 全身：按姿态点亮对应的一张。 */
-.wc-agent-whale[data-whale-mode="full"] .wc-whale-sprite[data-whale-part="head"] {
-  opacity: 0;
-}
-.wc-agent-whale[data-whale-mode="full"][data-whale-pose="front"]
-  .wc-whale-sprite[data-whale-part="body"][data-whale-body-pose="front"],
-.wc-agent-whale[data-whale-mode="full"][data-whale-pose="side"]
-  .wc-whale-sprite[data-whale-part="body"][data-whale-body-pose="side"],
-.wc-agent-whale[data-whale-mode="full"][data-whale-pose="back"]
-  .wc-whale-sprite[data-whale-part="body"][data-whale-body-pose="back"],
-.wc-agent-whale[data-whale-mode="full"][data-whale-pose="shock"]
-  .wc-whale-sprite[data-whale-part="body"][data-whale-body-pose="shock"] {
-  opacity: 1;
-  width: calc(var(--whale-w) * 1.0093);
-  left: calc(50% - var(--whale-w) * 1.0093 / 2);
-}
-
-/* 侧面取景框比正面窄（367 vs 320 高），同宽会显得人更高，压回同一身高。 */
-.wc-agent-whale[data-whale-mode="full"][data-whale-pose="side"]
-  .wc-whale-sprite[data-whale-body-pose="side"] {
-  width: calc(var(--whale-w) * 0.88);
-  left: calc(50% - var(--whale-w) * 0.44);
+@keyframes wc-whale-blink {
+  0%,
+  97%,
+  100% {
+    translate: 0 0;
+  }
+  94.5% {
+    translate: 0 -12.5%;
+  }
 }
 
 /* 打盹：整只往下塌一点，头顶飘 Zzz。 */
-.wc-agent-whale[data-whale-napping="true"] .wc-whale-sprite {
+.wc-agent-whale[data-whale-napping="true"] .wc-whale-model {
   --whale-lean: 2.5deg;
   translate: 0 2px;
 }
@@ -307,20 +181,23 @@
 
 .wc-whale-zzz span {
   position: absolute;
+}
+
+.wc-agent-whale[data-whale-napping="true"] .wc-whale-zzz span {
   animation: wc-whale-zzz 3.2s ease-in-out infinite;
 }
 
-.wc-whale-zzz span:nth-child(1) {
+.wc-agent-whale[data-whale-napping="true"] .wc-whale-zzz span:nth-child(1) {
   left: 0;
   top: 60%;
 }
-.wc-whale-zzz span:nth-child(2) {
+.wc-agent-whale[data-whale-napping="true"] .wc-whale-zzz span:nth-child(2) {
   left: 34%;
   top: 32%;
   font-size: 0.82em;
   animation-delay: 0.5s;
 }
-.wc-whale-zzz span:nth-child(3) {
+.wc-agent-whale[data-whale-napping="true"] .wc-whale-zzz span:nth-child(3) {
   left: 62%;
   top: 4%;
   font-size: 0.68em;
@@ -519,13 +396,10 @@
   opacity: 0.9;
 }
 
-/* （好奇的固定歪头已删：头部转向改由节点注视的动态 --whale-look 负责，
-   固定倾角不认方向，和它叠加会互相抵消。） */
-
 /* 开心：蹦一下，爱心与星星飞出来。 */
 .wc-agent-companion[data-companion-style="whale"]
   .wc-agent-whale[data-whale-reaction="celebrate"]
-  .wc-whale-sprite {
+  .wc-whale-model {
   animation: wc-whale-hop 440ms cubic-bezier(0.2, 0.9, 0.2, 1) 2;
 }
 .wc-agent-companion[data-companion-style="whale"]
@@ -552,7 +426,7 @@
 /* 出问题 = 炸毛：抖一抖、冒汗、腾一团热气。 */
 .wc-agent-companion[data-companion-style="whale"]
   .wc-agent-whale[data-whale-reaction="concerned"]
-  .wc-whale-sprite {
+  .wc-whale-model {
   animation: wc-whale-shake 300ms ease-in-out 3;
 }
 .wc-agent-companion[data-companion-style="whale"]
@@ -568,8 +442,8 @@
 
 /* 投喂成功：原地嚼两口。 */
 .wc-agent-companion[data-companion-style="whale"]
-  .wc-agent-whale[data-whale-fed="odd"]
-  .wc-whale-sprite {
+  .wc-agent-whale[data-whale-fed="true"]
+  .wc-whale-model {
   animation: wc-whale-munch 420ms ease-out;
 }
 
@@ -581,11 +455,11 @@
 }
 
 /* 投喂的那口：小鱼干凑到嘴边抖两下（key 挂在投喂次数上，每次投喂重放）。 */
-.wc-agent-whale[data-whale-fed="odd"] .wc-whale-fish {
+.wc-agent-whale[data-whale-fed="true"] .wc-whale-fish {
   animation: wc-whale-nibble 380ms ease-in-out 2;
 }
 
-.wc-agent-companion:hover .wc-whale-sprite {
+.wc-agent-companion:hover .wc-whale-model {
   filter: drop-shadow(0 6px 16px rgb(77 107 254 / 34%));
 }
 
@@ -611,15 +485,12 @@
   0%,
   100% {
     translate: 0 0;
-    scale: 1 1;
   }
   38% {
     translate: 0 -12px;
-    scale: 0.98 1.04;
   }
   70% {
     translate: 0 0;
-    scale: 1.03 0.96;
   }
 }
 
@@ -641,16 +512,13 @@
 
 @keyframes wc-whale-munch {
   0%,
+  50%,
   100% {
-    scale: 1 1;
-  }
-  35% {
-    scale: 1.02 0.97;
-    translate: 0 1px;
-  }
-  70% {
-    scale: 0.99 1.02;
     translate: 0 0;
+  }
+  25%,
+  75% {
+    translate: 0 1.5px;
   }
 }
 
@@ -779,26 +647,6 @@
   }
 }
 
-/* 张望：幅度压到 1.2deg 以内、周期更长，像人不必刻意地偏一下头。
-   眼睛的动态只有眨眼（贴片整帧替换，不会裂）；方向性的看由
-   --whale-look / --whale-gaze（刚性平移）承担。 */
-@keyframes wc-whale-look-around {
-  0%,
-  78%,
-  100% {
-    rotate: 0deg;
-  }
-  84% {
-    rotate: 1.2deg;
-  }
-  90% {
-    rotate: -0.9deg;
-  }
-  95% {
-    rotate: 0.5deg;
-  }
-}
-
 /* 吃小鱼干：鱼干凑到嘴边抖。 */
 @keyframes wc-whale-nibble {
   0%,
@@ -814,14 +662,9 @@
 
 /* --- 趴在面板上 / 墙壁后探头 -------------------------------------------- */
 
-/* 探头时只有小脑袋探出来——身体藏在面板后面（面板就是那面墙）。
-   遮挡完全由面板自身完成：她的 z-index 比面板低 4，面板真的画在她上面，
-   所以横竖两种面板都不需要蒙版。（曾给竖直抽屉写过一道右缘渐隐，但渐隐带
-   落在 66%~74% 身宽处，正好是面板已经盖住的区域，纯属多余，已删。） */
-
 /* 探头时整只微微朝面板倾，像把下巴搁在边沿上。 */
-.wc-agent-companion.is-peeking .wc-whale-sprite {
-  --whale-lean: 4deg;
+.wc-agent-companion.is-peeking .wc-whale-model {
+  --whale-lean: 1deg;
 }
 
 /* 探头时搭在墙上的小手：贴片是按钮的**兄弟元素**（她的 z 比面板低，手要比
@@ -905,7 +748,9 @@
 @media (prefers-reduced-motion: reduce) {
   .wc-whale-aura,
   .wc-whale-figure,
-  .wc-whale-sprite,
+  .wc-whale-model,
+  .wc-whale-atlas,
+  .wc-whale-fish,
   .wc-whale-glint,
   .wc-whale-heart,
   .wc-whale-spark,
@@ -916,10 +761,11 @@
     animation: none !important;
   }
 
-  /* 贴片是伪元素，上面那条选择器管不到它；不熄火的话「减少动态」的人
-     还会看到每 6.4 秒眨一次眼。关掉动画后它保持 opacity:0，即不眨眼。 */
-  .wc-whale-eyes::before {
-    animation: none !important;
+  .wc-agent-companion[data-companion-style="whale"],
+  .wc-whale-model,
+  .wc-whale-fish,
+  .wc-whale-bubble {
+    transition: none !important;
   }
 
   .wc-whale-aura {
@@ -927,8 +773,5 @@
   }
   .wc-whale-glint {
     opacity: 0.7;
-  }
-  .wc-whale-zzz {
-    opacity: 1;
   }
 }

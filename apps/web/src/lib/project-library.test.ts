@@ -19,6 +19,8 @@ import {
   uniqueProjectName,
   utf8ByteLength,
   writeProject,
+  writeImportedProject,
+  PROJECT_LIBRARY_INDEX_KEY,
 } from "./project-library";
 
 describe("project library", () => {
@@ -49,6 +51,21 @@ describe("project library", () => {
     expect(library.activeProject?.name).toBe("A");
     expect(readProject("project-a", storage)?.nodes).toHaveLength(2);
   });
+
+  it.each([PROJECT_LIBRARY_INDEX_KEY, ACTIVE_PROJECT_STORAGE_KEY])(
+    "discards an incomplete copy when writing %s fails",
+    (key) => {
+      const storage = new MemoryStorage();
+      writeProject(fixtureProject("original", "原画布"), storage);
+      const previous = storage.getItem(PROJECT_LIBRARY_INDEX_KEY);
+      storage.failSetItem = (id) => id === key;
+      expect(() => writeImportedProject(fixtureProject("copy", "复刻"), storage)).toThrow();
+      expect(readProject("copy", storage)).toBeNull();
+      expect(storage.getItem(ACTIVE_PROJECT_STORAGE_KEY)).toBe("original");
+      expect(storage.getItem(PROJECT_LIBRARY_INDEX_KEY)).toBe(previous);
+      expect(loadProjectLibrary(storage).projects.map((p) => p.id)).toEqual(["original"]);
+    },
+  );
 
   it("keeps the legacy record when migration cannot be written", () => {
     const storage = new MemoryStorage();

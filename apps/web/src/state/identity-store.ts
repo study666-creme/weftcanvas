@@ -114,6 +114,14 @@ export const useIdentityStore = create<IdentityState>((set, get) => ({
         error: null,
         verificationEmail: null,
       });
+      // The quick login response can precede the account profile. Do not block
+      // entry, overwrite a subsequent login or resurrect a signed-out session.
+      void fetchIdentityState()
+        .then(({ data }) => {
+          if (data && get().session === response.data && data.user.id === response.data.user.id)
+            set({ session: data });
+        })
+        .catch(() => undefined);
       return true;
     } catch (cause) {
       set({

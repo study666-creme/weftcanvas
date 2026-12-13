@@ -25,6 +25,32 @@ describe("executor video id expansion", () => {
     const ids = expandExecutorVideoIds(["minimax_h3"]);
     expect(ids).not.toContain("grok-imagine-video");
   });
+
+  /**
+   * 回归：多线路视频在执行器目录里是 `_sf-<token>::<model-id>`，纬线侧仍是
+   * 裸 model-id。2026-12-06 用户反馈 Gemini Omni 从画布消失，就是精确匹配
+   * 没剥前缀导致整条视频被白名单误杀。
+   */
+  it("unwraps anonymous route ids back to the owned catalog id", () => {
+    const ids = expandExecutorVideoIds([
+      "_sf-test-route-omni-11::gemini-omni-1.1-flash",
+      "_sf-test-route-omni-12::gemini-omni-1.2-flash",
+      "_sf-test-route-muse::muse-video-60s",
+      "minimax_h3",
+    ]);
+    expect(ids).toContain("gemini-omni-1.1-flash");
+    expect(ids).toContain("gemini-omni-1.2-flash");
+    expect(ids).toContain("muse-video-60s");
+    expect(ids).toContain("minimax_h3");
+  });
+
+  it("applies renamed-line aliases to the unwrapped route id", () => {
+    const ids = expandExecutorVideoIds([
+      "_sf-test-route-grok-a::motion-video-1-5",
+      "_sf-test-route-grok-b::motion-video-1-5",
+    ]);
+    expect(ids).toContain("grok-imagine-video-1.5");
+  });
 });
 
 describe("executor availability annotation", () => {

@@ -1,8 +1,9 @@
 import { LocateFixed, Map, Minus, Plus } from "lucide-react";
-import { useReactFlow, useStore } from "@xyflow/react";
-import { memo, type CSSProperties } from "react";
+import { useReactFlow, useStoreApi } from "@xyflow/react";
+import { memo, useLayoutEffect, useRef } from "react";
 
 import { MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM } from "../lib/canvas-viewport";
+import { prefersInstantMotion } from "../lib/motion-preference";
 import type { WeftcanvasEdge, WeftcanvasNode } from "../types";
 
 export const ZoomControl = memo(function ZoomControl({
@@ -12,12 +13,30 @@ export const ZoomControl = memo(function ZoomControl({
   miniMapOpen: boolean;
   onToggleMiniMap: () => void;
 }) {
-  const { fitView, getViewport, setViewport, zoomIn, zoomOut } = useReactFlow<
-    WeftcanvasNode,
-    WeftcanvasEdge
-  >();
-  const zoom = useStore((state) => state.transform[2]);
-  const zoomProgress = ((zoom - MIN_CANVAS_ZOOM) / (MAX_CANVAS_ZOOM - MIN_CANVAS_ZOOM)) * 100;
+  const { fitView, zoomTo, zoomIn, zoomOut } = useReactFlow<WeftcanvasNode, WeftcanvasEdge>();
+  const flow = useStoreApi();
+  const slider = useRef<HTMLInputElement>(null);
+  const readout = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const input = slider.current;
+    const label = readout.current;
+    if (!input || !label) return;
+    let last = -1;
+    const update = (zoom: number) => {
+      const percent = Math.round(zoom * 100);
+      if (last === percent) return;
+      last = percent;
+      const ratio = (zoom - MIN_CANVAS_ZOOM) / (MAX_CANVAS_ZOOM - MIN_CANVAS_ZOOM);
+      input.value = String(percent);
+      input.setAttribute("aria-valuetext", percent + "%");
+      input.style.setProperty("--wc-zoom-progress", Math.min(100, Math.max(0, ratio * 100)) + "%");
+      label.textContent = percent + "%";
+    };
+    update(flow.getState().transform[2]);
+    return flow.subscribe(({ transform }, previous) => {
+      if (transform[2] !== previous.transform[2]) update(transform[2]);
+    });
+  }, [flow]);
 
   return (
     <div className="wc-zoom-control" aria-label="缩放控制" data-wc-tour="zoom">
@@ -35,7 +54,7 @@ export const ZoomControl = memo(function ZoomControl({
         type="button"
         aria-label="定位全部内容"
         title="定位全部内容"
-        onClick={() => void fitView({ duration: 260, padding: 0.18 })}
+        onClick={() => void fitView({ duration: prefersInstantMotion() ? 0 : 260, padding: 0.18 })}
       >
         <LocateFixed aria-hidden="true" />
       </button>
@@ -43,7 +62,7 @@ export const ZoomControl = memo(function ZoomControl({
         type="button"
         aria-label="缩小"
         title="缩小"
-        onClick={() => void zoomOut({ duration: 150 })}
+        onClick={() => void zoomOut({ duration: prefersInstantMotion() ? 0 : 165 })}
       >
         <Minus aria-hidden="true" />
       </button>
@@ -52,26 +71,19 @@ export const ZoomControl = memo(function ZoomControl({
         min={String(MIN_CANVAS_ZOOM * 100)}
         max={String(MAX_CANVAS_ZOOM * 100)}
         step="5"
-        value={Math.round(zoom * 100)}
+        ref={slider}
         aria-label="画布缩放"
-        aria-valuetext={`${Math.round(zoom * 100)}%`}
-        style={
-          { "--wc-zoom-progress": `${Math.max(0, Math.min(100, zoomProgress))}%` } as CSSProperties
-        }
         onChange={(event) => {
-          const viewport = getViewport();
-          void setViewport(
-            { ...viewport, zoom: Number(event.target.value) / 100 },
-            { duration: 0 },
-          );
+          // Zoom about the viewport centre, not the top-left origin.
+          void zoomTo(Number(event.target.value) / 100, { duration: 0 });
         }}
       />
-      <span>{Math.round(zoom * 100)}%</span>
+      <span ref={readout} />
       <button
         type="button"
         aria-label="放大"
         title="放大"
-        onClick={() => void zoomIn({ duration: 150 })}
+        onClick={() => void zoomIn({ duration: prefersInstantMotion() ? 0 : 165 })}
       >
         <Plus aria-hidden="true" />
       </button>

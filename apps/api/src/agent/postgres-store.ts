@@ -56,6 +56,8 @@ type RunRow = {
   canvas_context: unknown;
   actions: unknown;
   execution_mode: AgentRunRecord["executionMode"];
+  execution_permission?: AgentRunRecord["executionPermission"];
+  skill_ids?: unknown;
   proposal: unknown;
   proposal_status: AgentRunRecord["proposalStatus"];
   context_revision: string;
@@ -187,11 +189,13 @@ export class PostgresAgentStore implements AgentStore {
         `INSERT INTO canvas_agent_runs (
           id, owner_id, conversation_id, user_message_id, assistant_message_id,
           model_id, idempotency_key, status, canvas_context, actions, execution_mode,
+          execution_permission, skill_ids,
           proposal, proposal_status, context_revision, receipt, error,
           created_at, started_at, completed_at
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8, $9::JSONB, $10::JSONB, $11,
-          $12::JSONB, $13, $14, $15::JSONB, $16::JSONB, $17, $18, $19
+          $12, $13::JSONB,
+          $14::JSONB, $15, $16, $17::JSONB, $18::JSONB, $19, $20, $21
         )`,
         [
           input.run.id,
@@ -205,6 +209,10 @@ export class PostgresAgentStore implements AgentStore {
           JSON.stringify(input.run.canvasContext),
           JSON.stringify(input.run.actions),
           input.run.executionMode,
+          // 提交时冻结的权限档与技能清单：执行阶段 getRun 按这份清单把技能正文
+          // 重新读出来注入模型。此前两列缺失，生产上技能与权限档静默失效。
+          input.run.executionPermission,
+          JSON.stringify(input.run.skillIds),
           input.run.proposal ? JSON.stringify(input.run.proposal) : null,
           input.run.proposalStatus,
           input.run.contextRevision,
@@ -347,7 +355,8 @@ function conversationSelect() {
 function runSelect() {
   return `SELECT id, owner_id, conversation_id, user_message_id,
     assistant_message_id, model_id, idempotency_key, status, canvas_context,
-    actions, execution_mode, proposal, proposal_status, context_revision, receipt,
+    actions, execution_mode, execution_permission, skill_ids,
+    proposal, proposal_status, context_revision, receipt,
     error, created_at, started_at, completed_at
     FROM canvas_agent_runs`;
 }
@@ -392,6 +401,10 @@ function publicRun(row: RunRow) {
       ? row.actions.map((action) => agentActionSchema.parse(action))
       : [],
     executionMode: row.execution_mode ?? "none",
+    executionPermission: row.execution_permission ?? "request_approval",
+    skillIds: Array.isArray(row.skill_ids)
+      ? row.skill_ids.filter((id): id is string => typeof id === "string")
+      : [],
     proposal: row.proposal ? agentProposalSchema.parse(row.proposal) : null,
     proposalStatus: row.proposal_status ?? null,
     contextRevision: row.context_revision || "legacy",

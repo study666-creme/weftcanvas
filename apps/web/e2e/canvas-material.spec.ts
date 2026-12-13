@@ -1,22 +1,72 @@
 import { expect, test } from "@playwright/test";
 
 import { seedStarterCanvas } from "./starter-canvas.fixture";
+import { addCanvasNode } from "./canvas-ui.fixture";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/v1/auth/session", (route) =>
     route.fulfill({ json: { ok: true, data: null } }),
   );
-  await page.addInitScript(() => {
-    if (sessionStorage.getItem("weftcanvas-material-e2e-cleaned")) return;
-    localStorage.clear();
-    sessionStorage.setItem("weftcanvas-material-e2e-cleaned", "1");
-  });
-  await seedStarterCanvas(page);
 });
 
-test("default canvas keeps transparent nodes visible with stable control feedback states", async ({
+test("default facet nodes use the graphite palette and respond to theme changes", async ({
+  page,
+}) => {
+  await seedStarterCanvas(page);
+  await page.goto("/canvas");
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-node-style", "facet");
+  await expect(root).toHaveAttribute("data-color-scheme", "graphite");
+  const node = page.locator('.wc-node-wrap[data-node-kind="text"] .wc-node-surface').first();
+  await expect(node).toBeVisible();
+  await expect(node).toHaveCSS("backdrop-filter", "none");
+  const background = () => node.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const initial = await background();
+  expect(initial).not.toBe("rgba(0, 0, 0, 0)");
+  await page.getByRole("button", { name: "切换主题" }).click();
+  await expect.poll(background).not.toBe(initial);
+  await expect(node).toHaveCSS("backdrop-filter", "none");
+});
+
+test("a new node completes a single entrance and releases the animation layer", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/canvas");
+  await expect(page.locator(".wc-workspace")).toBeVisible();
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    root.dataset.wcMotion = "full";
+    root.dataset.played = "";
+    document.addEventListener("animationend", (event) => {
+      if (
+        event.animationName === "wc-node-enter" &&
+        (event.target as Element).closest('[data-node-kind="video"]')
+      ) {
+        root.dataset.played += String(event.elapsedTime);
+      }
+    });
+  });
+  await addCanvasNode(page, "添加视频节点");
+  const node = page.locator('.wc-node-wrap[data-node-kind="video"]');
+  await expect(page.locator("html")).toHaveAttribute("data-played", "0.22");
+  await expect(node).not.toHaveClass(/wc-node-entering/);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await addCanvasNode(page, "添加视频节点");
+  await expect(node).toHaveCount(2);
+  await expect(node.last()).not.toHaveClass(/wc-node-entering/);
+});
+
+test("studio preset keeps transparent nodes visible with stable control feedback states", async ({
   page,
 }, testInfo) => {
+  await seedStarterCanvas(page);
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "weftcanvas:ui-preferences:v1",
+      JSON.stringify({ canvasVisualStyle: "studio", chromeVisualStyle: "studio" }),
+    );
+  });
   await page.goto("/canvas");
 
   const textNode = page.locator(
@@ -27,7 +77,7 @@ test("default canvas keeps transparent nodes visible with stable control feedbac
   await expect(nodeWrap).toHaveAttribute("data-node-status", "idle");
   await expect(nodeWrap).toHaveAttribute("aria-busy", "false");
   await expect(page.locator("html")).toHaveAttribute("data-canvas-style", "studio");
-  await expect(surface).toHaveCSS("border-radius", "7px");
+  await expect(surface).toHaveCSS("border-radius", "14px");
   await expect(textNode.locator(".wc-node-type-label svg")).toHaveCSS("border-top-width", "0px");
   await expect(textNode.locator(".wc-node-port-zone--right")).toHaveAttribute(
     "data-node-port-style",
@@ -48,17 +98,12 @@ test("default canvas keeps transparent nodes visible with stable control feedbac
   });
   expect(studioMaterial.background).toMatch(/^(?:rgba?|color)\(/);
   expect(studioMaterial.background).not.toBe("rgba(0, 0, 0, 0)");
-  expect(studioMaterial.backgroundImage).not.toBe("none");
-  expect(studioMaterial.border).not.toBe("rgba(0, 0, 0, 0)");
+  expect(studioMaterial.backgroundImage).toBe("none");
+  expect(studioMaterial.border).toBe("rgba(0, 0, 0, 0)");
   expect(studioMaterial.shadow).not.toBe("none");
-  expect(studioMaterial.innerRim).not.toBe("none");
+  expect(studioMaterial.innerRim).toBe("none");
   expect(studioMaterial.filter).toBe("none");
   expect(studioMaterial.backdropFilter).toBe("none");
-  const entrance = await surface.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { name: style.animationName, duration: style.animationDuration };
-  });
-  expect(entrance).toEqual({ name: "wc-node-enter", duration: "0.22s" });
 
   const imageNode = page.locator(
     '.react-flow__node-weftcanvas:has(.wc-node-wrap[data-node-kind="image"])',
@@ -94,7 +139,7 @@ test("default canvas keeps transparent nodes visible with stable control feedbac
     };
   });
   expect(imageMaterial.background).toBe("rgba(0, 0, 0, 0)");
-  expect(imageMaterial.border).not.toBe("rgba(0, 0, 0, 0)");
+  expect(imageMaterial.border).toBe("rgba(0, 0, 0, 0)");
   expect(imageMaterial.shadow).not.toBe("none");
   expect(imageMaterial.frameBorder).toBe("rgba(0, 0, 0, 0)");
   expect(imageMaterial.frameShadow).toBe("none");
@@ -227,6 +272,10 @@ test("connected material rail only shows direct media and can unlink it without 
     localStorage.setItem("weftcanvas:active-project:v1", seed.id);
   }, project);
   await page.goto("/canvas");
+  await expect(page.getByRole("textbox", { name: "项目名称" })).toHaveValue("直接素材测试", {
+    timeout: 15000,
+  });
+  await expect(page.locator(".wc-canvas-entry-loader")).toHaveCount(0);
   await expect(page.locator(".react-flow__edge")).toHaveCount(3);
   const rail = page.getByLabel("已连接素材");
   await expect(rail.locator(".wc-node-reference-chip")).toHaveCount(2);

@@ -22,8 +22,8 @@ export type CanvasBootSnapshot = {
   stage: CanvasBootStage;
 };
 
-export const CANVAS_BOOT_MIN_VISIBLE_MS = 520;
-export const CANVAS_BOOT_BACKGROUND_TIMEOUT_MS = 2_400;
+export const CANVAS_BOOT_MIN_VISIBLE_MS = 96;
+export const CANVAS_BOOT_BACKGROUND_TIMEOUT_MS = 480;
 export const CANVAS_BOOT_HARD_TIMEOUT_MS = 3_200;
 
 const settledIdentityStatuses = new Set<CanvasBootIdentityStatus>([

@@ -1,4 +1,4 @@
-import { CopyPlus, Group, Plus, Trash2, Ungroup, X } from "lucide-react";
+import { CopyPlus, Group, Play, Plus, Trash2, Ungroup, Wand2, X } from "lucide-react";
 import { useStore, useViewport } from "@xyflow/react";
 import {
   memo,
@@ -14,6 +14,9 @@ import {
 import { setCanvasConnectionDragging } from "../lib/canvas-connection-state";
 import { nodeDefaultDimensions } from "../lib/node-factory";
 import { useCanvasStore } from "../state/canvas-store";
+
+import { CanvasBatchGenerateDialog } from "./canvas-batch-generate-dialog";
+import { CanvasBatchPromptDialog } from "./canvas-batch-prompt-dialog";
 
 type SelectionSummary = {
   count: number;
@@ -36,6 +39,8 @@ export const CanvasSelectionToolbar = memo(function CanvasSelectionToolbar() {
   const ungroupSelection = useCanvasStore((state) => state.ungroupSelection);
   const clearSelection = useCanvasStore((state) => state.clearSelection);
   const marqueeActive = useStore((state) => state.userSelectionActive);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchGenerateOpen, setBatchGenerateOpen] = useState(false);
   // 已分组节点集合只依赖 groups；放在节点循环之外，避免拖拽期间每帧重算。
   const occupied = useMemo(() => new Set(groups.flatMap((group) => group.nodeIds)), [groups]);
 
@@ -92,7 +97,26 @@ export const CanvasSelectionToolbar = memo(function CanvasSelectionToolbar() {
         onGroup={groupSelection}
         onUngroup={ungroupSelection}
         onClear={clearSelection}
+        onBatchPrompt={() => setBatchOpen(true)}
+        onBatchGenerate={() => setBatchGenerateOpen(true)}
       />
+      {batchOpen ? (
+        <CanvasBatchPromptDialog
+          nodeIds={selection.nodeIds}
+          onClose={() => setBatchOpen(false)}
+          onApplyAndGenerate={() => {
+            // 改完提示词直接进入同一批节点的报价确认，一条龙完成「批量改 → 批量生成」。
+            setBatchOpen(false);
+            setBatchGenerateOpen(true);
+          }}
+        />
+      ) : null}
+      {batchGenerateOpen ? (
+        <CanvasBatchGenerateDialog
+          nodeIds={selection.nodeIds}
+          onClose={() => setBatchGenerateOpen(false)}
+        />
+      ) : null}
     </>
   );
 });
@@ -255,6 +279,8 @@ type CanvasSelectionToolbarSurfaceProps = {
   onGroup: () => void;
   onUngroup: () => void;
   onClear: () => void;
+  onBatchPrompt: () => void;
+  onBatchGenerate: () => void;
 };
 
 const CanvasSelectionToolbarSurface = memo(function CanvasSelectionToolbarSurface({
@@ -264,6 +290,8 @@ const CanvasSelectionToolbarSurface = memo(function CanvasSelectionToolbarSurfac
   onGroup,
   onUngroup,
   onClear,
+  onBatchPrompt,
+  onBatchGenerate,
 }: CanvasSelectionToolbarSurfaceProps) {
   const viewport = useViewport();
   const screenLeft = viewport.x + selection.centerX * viewport.zoom;
@@ -298,6 +326,17 @@ const CanvasSelectionToolbarSurface = memo(function CanvasSelectionToolbarSurfac
       )}
       <button type="button" aria-label="创建选中节点副本" title="创建副本" onClick={onDuplicate}>
         <CopyPlus aria-hidden="true" />
+      </button>
+      <button type="button" aria-label="批量改提示词" title="批量改提示词" onClick={onBatchPrompt}>
+        <Wand2 aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        aria-label="批量生成选中节点"
+        title="批量生成"
+        onClick={onBatchGenerate}
+      >
+        <Play aria-hidden="true" />
       </button>
       <button
         type="button"

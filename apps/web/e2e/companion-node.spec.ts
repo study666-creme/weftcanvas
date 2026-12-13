@@ -18,6 +18,151 @@ function nodeById(page: Page, id: string) {
 
 const promptShell = (page: Page) => page.locator(".wc-node-prompt-shell");
 
+// 必须在真实点击前开始采样；只测终点看不到过渡首帧落在未布局的输入框上。
+// 用中心 x、顶边 y：展开全身时按钮高度会变，但头顶不应跟着跳动。
+async function traceFlight(page: Page, name: string, action: () => Promise<void>) {
+  const read = await page.evaluateHandle(() => {
+    function sample() {
+      const rect =
+        document.querySelector(".wc-agent-companion")?.getBoundingClientRect() ?? new DOMRect();
+      const panel = document.querySelector(".wc-node-prompt-shell")?.getBoundingClientRect();
+      return {
+        time: performance.now(),
+        x: rect.left + rect.width / 2,
+        y: rect.top,
+        height: rect.height,
+        corner: panel && { x: panel.left + panel.width * 0.94, y: panel.top },
+      };
+    }
+    const frames = [sample()];
+    let stop = Infinity;
+    const done = new Promise<typeof frames>((resolve) => {
+      function tick() {
+        frames.push(sample());
+        if (performance.now() < stop) requestAnimationFrame(tick);
+        else resolve(frames);
+      }
+      requestAnimationFrame(tick);
+    });
+    return () => {
+      // 留出一次面板重新测量的时间，防止飞行结束后才跳到正确位置。
+      stop = performance.now() + 1_200;
+      return done;
+    };
+  });
+  await action();
+  const frames = await read.evaluate((finish) => finish());
+  await read.dispose();
+  await test.info().attach(name, { body: JSON.stringify(frames), contentType: "application/json" });
+  return frames;
+}
+
+type Flight = Awaited<ReturnType<typeof traceFlight>>;
+type Point = { x: number; y: number };
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+
+function checkFlight(frames: Flight, reduced: boolean, home?: Point) {
+  const start = frames[0]!;
+  const end = frames.at(-1)!;
+  expect(
+    frames.every((p) => p.height > 0),
+    "途中不消失",
+  ).toBe(true);
+  if (home) {
+    expect(end.corner).toBeUndefined();
+    expect(distance(end, home)).toBeLessThan(3);
+  } else {
+    expect(end.corner).toBeDefined();
+    expect(Math.abs(end.x - end.corner!.x)).toBeLessThan(6);
+    expect(end.y).toBeLessThan(end.corner!.y);
+    expect(end.y + end.height).toBeGreaterThan(end.corner!.y);
+  }
+
+  const length = distance(start, end);
+  expect(length, "目标必须确实改变").toBeGreaterThan(150);
+  if (reduced) {
+    // 起点可以等面板完成布局，但不应在其他位置短暂停留或逐帧滑行。
+    const ready = frames.findIndex((p) =>
+      end.corner ? p.corner && distance(p.corner, end.corner) < 3 : !p.corner,
+    );
+    const moved = frames.findIndex((p) => distance(p, start) > 5);
+    expect(moved - ready, "布局完成后直接到位").toBeLessThanOrEqual(2);
+    expect(Math.max(...frames.slice(moved).map((p) => distance(p, end)))).toBeLessThan(8);
+    return;
+  }
+
+  let furthest = 0;
+  let recoil = 0;
+  let detour = 0;
+  let worstJump = 0;
+  for (const [i, p] of frames.entries()) {
+    if (!i) continue;
+    const previous = frames[i - 1]!;
+    const dx = p.x - start.x;
+    const dy = p.y - start.y;
+    const progress = (dx * (end.x - start.x) + dy * (end.y - start.y)) / length;
+    detour = Math.max(detour, Math.abs(dx * (end.y - start.y) - dy * (end.x - start.x)) / length);
+    recoil = Math.max(recoil, furthest - progress);
+    furthest = Math.max(furthest, progress);
+    // 忙帧可能跳过多个采样点；普通帧不允许突然走完大半程。
+    const dt = p.time - previous.time;
+    const limit = dt > 90 ? 0.92 : dt > 45 ? 0.65 : 0.42;
+    worstJump = Math.max(worstJump, distance(previous, p) / (length * limit));
+  }
+  expect(worstJump, "单帧位移不超过对应帧时长的限幅").toBeLessThan(1);
+  expect(detour, "不绕到临时锚点").toBeLessThan(30);
+  expect(recoil, "不回弹").toBeLessThan(12);
+}
+
+test.describe("companion flight", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test.beforeEach(async ({ page, baseURL }) => {
+    const local = new URL(baseURL!);
+    test.skip(!["127.0.0.1", "localhost", "[::1]"].includes(local.hostname), "仅运行本地资源测试");
+    await page.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== local.origin) return route.abort("blockedbyclient");
+      if (url.pathname === "/api/v1/auth/session") return route.fallback();
+      if (url.pathname === "/api/v1/announcements") {
+        return route.fulfill({ json: { ok: true, data: [] } });
+      }
+      if (url.pathname.startsWith("/api/")) return route.abort("blockedbyclient");
+      return route.continue();
+    });
+  });
+
+  for (const motion of ["no-preference", "reduce"] as const) {
+    test(motion, async ({ page }) => {
+      const reduced = motion === "reduce";
+      await page.emulateMedia({ reducedMotion: motion });
+      // 在应用挂载前明确指定全动效档；不让测试机器的低核数触发 lite。
+      if (!reduced) {
+        await page.addInitScript(() => {
+          document.addEventListener("readystatechange", () => {
+            if (document.readyState === "interactive")
+              document.documentElement.dataset.wcMotion = "full";
+          });
+        });
+      }
+      await seedStarterCanvas(page);
+      await page.goto("/canvas?companion=whale");
+      const image = nodeById(page, "starter-image");
+      const text = nodeById(page, "starter-text");
+      await expect(image).toBeVisible();
+      await expect(companion(page)).toBeVisible();
+      const open = await traceFlight(page, "open", () => image.click());
+      const close = await traceFlight(page, "close", () => page.mouse.click(40, 760));
+      const reopen = await traceFlight(page, "reopen", () => image.click());
+      const switchNode = await traceFlight(page, "switch", () => text.click());
+      checkFlight(open, reduced);
+      checkFlight(close, reduced, open[0]);
+      checkFlight(reopen, reduced);
+      checkFlight(switchNode, reduced);
+    });
+  }
+});
+
 /** 她中心 x 与输入框右端停靠位的偏差。 */
 async function cornerOffset(page: Page) {
   const shellBox = await promptShell(page).boundingBox();

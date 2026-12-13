@@ -1,0 +1,368 @@
+/* Standalone workbench, same surface levels and controls as home & canvas. */
+.wc-app[data-theme] .wc-direct-page {
+  --entry-bg: var(--wc-background-canvas);
+  --entry-band: var(--wc-surface);
+  --entry-surface: var(--wc-background-surface);
+  --entry-surface-muted: var(--wc-surface-muted);
+  --entry-surface-strong: var(--wc-surface-strong);
+  --entry-text: var(--wc-text);
+  --entry-muted: var(--wc-text-secondary);
+  --entry-faint: var(--wc-text-tertiary);
+  --entry-border: var(--wc-border);
+  --entry-border-strong: var(--wc-border-strong);
+  --entry-jade: var(--wc-brand);
+  --direct-selected: var(--wc-brand-soft);
+  --direct-shadow: var(--wc-shadow-float);
+  --wc-workbench-cta-bg: var(--wc-accent);
+  --wc-workbench-cta-fg: var(--wc-on-accent);
+  --wc-workbench-cta-icon: var(--wc-on-accent);
+  --wc-workbench-cta-bg-hover: var(--wc-accent-hover);
+}
+.wc-direct-page:after,
+.wc-direct-page .wc-direct-result-stage:before {
+  display: none;
+}
+.wc-app .wc-direct-page .wc-direct-page-nav {
+  min-height: 62px;
+  height: 62px;
+  flex: none;
+  box-shadow: none;
+  border-bottom: 1px solid var(--entry-border);
+  background: var(--entry-surface);
+  backdrop-filter: none;
+  padding: 0 clamp(18px, 3vw, 40px);
+}
+.wc-direct-page .wc-entry-brand small {
+  display: none;
+}
+.wc-direct-page .wc-direct-page-nav .wc-entry-brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 11px;
+}
+.wc-direct-page .wc-entry-nav-actions > .wc-entry-primary-action {
+  box-shadow: none;
+}
+.wc-direct-page .wc-entry-section--generate {
+  padding: 16px clamp(16px, 2.6vw, 42px) 22px;
+  border: 0;
+  background: var(--entry-bg);
+}
+.wc-direct-page .wc-direct-studio {
+  background: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: visible;
+}
+.wc-direct-page .wc-direct-studio-tabs {
+  background: transparent;
+  border: none;
+  padding: 0 0 16px;
+  min-height: 0;
+}
+.wc-direct-studio-tabs > h2 {
+  color: var(--entry-text);
+  font-weight: 670;
+  letter-spacing: -0.015em;
+  margin: 0 8px 0 0;
+  font-size: 21px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.wc-direct-page .wc-direct-studio-tablist {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  background: var(--entry-surface-strong);
+  border-radius: 13px;
+  padding: 4px;
+}
+.wc-direct-page .wc-direct-studio-tablist::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 12px) / 3);
+  border-radius: 10px;
+  background: var(--entry-surface);
+  box-shadow: 0 2px 5px #090e2118;
+}
+.wc-direct-page [data-direct-modality="video"] .wc-direct-studio-tablist::before {
+  transform: translateX(calc(100% + 2px));
+}
+.wc-direct-page [data-direct-modality="audio"] .wc-direct-studio-tablist::before {
+  transform: translateX(calc(200% + 4px));
+}
+.wc-direct-page .wc-direct-studio-tablist > button {
+  position: relative;
+  height: 32px;
+  border-radius: 10px;
+  font-size: 13px;
+  transition:
+    color 0.14s ease,
+    background-color 0.17s ease,
+    box-shadow 0.2s;
+}
+.wc-app[data-theme] .wc-direct-page .wc-direct-studio-tablist > button.is-active {
+  background: transparent;
+  border-color: transparent;
+  color: var(--entry-text);
+  box-shadow: none;
+}
+.wc-direct-page .wc-direct-studio-tablist > button.is-active > svg {
+  color: var(--entry-jade);
+}
+.wc-direct-page .wc-direct-studio-tab-hint {
+  margin-left: auto;
+  font-size: 12.5px;
+}
+.wc-direct-page .wc-direct-studio-body {
+  gap: 18px;
+}
+.wc-direct-page :is(.wc-direct-composer, .wc-direct-result) {
+  background: var(--entry-surface);
+  border: 1px solid var(--entry-border);
+  border-radius: 19px;
+  box-shadow: var(--direct-shadow);
+  overflow: hidden;
+}
+.wc-direct-page .wc-direct-composer-body {
+  padding: 19px clamp(18px, 1.65vw, 28px) 20px;
+}
+.wc-direct-page .wc-direct-composer-header h3,
+.wc-direct-page .wc-direct-result-topline > span:first-child {
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--entry-text);
+  letter-spacing: 0;
+}
+.wc-direct-page .wc-direct-result-topline > span:first-child {
+  white-space: nowrap;
+}
+.wc-direct-page .wc-direct-result-topline {
+  border-bottom: 0;
+  margin: 0;
+  padding-bottom: 12px;
+}
+.wc-direct-page .wc-direct-result-status {
+  font-size: 12px;
+}
+.wc-direct-page .wc-direct-composer-header {
+  margin-bottom: 10px;
+}
+.wc-direct-page .wc-direct-live-dot {
+  color: var(--entry-muted);
+  font-size: 12px;
+}
+.wc-direct-page .wc-direct-live-dot i {
+  background: var(--entry-jade);
+}
+.wc-direct-page .wc-direct-prompt-field textarea {
+  font-size: 14px;
+  line-height: 1.65;
+  min-height: 96px;
+  height: clamp(98px, 12vh, 154px);
+  padding: 13px 15px;
+  background: var(--entry-surface-muted);
+  border: 1px solid var(--entry-border);
+  border-radius: 13px;
+  color: var(--entry-text);
+  transition:
+    background-color 0.17s,
+    border-color 0.17s,
+    box-shadow 0.17s;
+}
+.wc-app .wc-direct-page .wc-direct-prompt-field textarea:focus {
+  background: var(--entry-surface);
+  border-color: var(--entry-jade);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--entry-jade) 12%, transparent);
+  outline: none;
+}
+.wc-direct-page .wc-direct-model-description {
+  font-size: 12px;
+  color: var(--entry-muted);
+  margin: 0;
+  line-height: 1.6;
+}
+.wc-direct-page .wc-param-chips-label {
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--entry-muted);
+}
+.wc-direct-page .wc-param-chips-row > button {
+  min-height: 31px;
+  border: 1px solid var(--entry-border);
+  color: var(--entry-muted);
+  background: var(--entry-surface-muted);
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+.wc-direct-page .wc-param-chips-row > button:hover:not(:disabled) {
+  border-color: var(--entry-border-strong);
+  background: var(--entry-surface-strong);
+  color: var(--entry-text);
+  transform: none;
+}
+.wc-direct-page .wc-param-chips-row > button.is-active,
+.wc-direct-page .wc-param-chips-row > button.is-active:hover:not(:disabled) {
+  color: var(--entry-jade);
+  background: var(--direct-selected);
+  border-color: color-mix(in srgb, var(--entry-jade) 37%, transparent);
+}
+.wc-direct-page .wc-direct-materials {
+  border-radius: 13px;
+  background: var(--entry-surface-muted);
+  border-color: var(--entry-border);
+  padding: 10px 13px;
+}
+.wc-direct-page .wc-direct-materials.is-drag-active {
+  background: var(--direct-selected);
+  border-color: var(--entry-jade);
+}
+.wc-direct-page .wc-direct-material-actions > label {
+  background: var(--entry-surface);
+  border-color: var(--entry-border-strong);
+  border-radius: 10px;
+  padding: 0 12px;
+  height: 33px;
+}
+.wc-direct-page .wc-direct-studio .wc-cat-select-trigger {
+  padding: 0 12px;
+  height: 39px;
+  border-radius: 11px;
+  background: var(--entry-surface-muted);
+  border: 1px solid var(--entry-border);
+}
+.wc-direct-page .wc-direct-studio .wc-cat-select-trigger:hover {
+  background: var(--entry-surface-strong);
+}
+.wc-direct-page .wc-direct-submit-row {
+  padding: 12px 20px;
+  box-shadow: none;
+  background: var(--entry-surface);
+}
+.wc-direct-page .wc-direct-submit {
+  border-radius: 12px;
+}
+.wc-app .wc-direct-page .wc-direct-submit:not(:disabled) {
+  background: var(--wc-action);
+  border-color: var(--wc-action);
+  color: var(--wc-on-action);
+  box-shadow: 0 3px 8px var(--wc-focus-ring);
+}
+.wc-app .wc-direct-page .wc-direct-submit:hover:not(:disabled) {
+  color: var(--wc-on-action);
+  background: var(--wc-action-hover);
+}
+.wc-app .wc-direct-page .wc-direct-submit:disabled {
+  background: var(--entry-surface-strong);
+  border-color: transparent;
+  color: var(--entry-muted);
+  box-shadow: none;
+}
+.wc-direct-page .wc-direct-result {
+  padding: 18px 19px 16px;
+}
+.wc-direct-page .wc-direct-result-stage {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-radius: 11px;
+  isolation: isolate;
+}
+.wc-direct-page .wc-direct-result-gallery:not([data-result-layout="1"]) {
+  padding: 0;
+  gap: 13px;
+}
+.wc-direct-page .wc-direct-result-gallery:not([data-result-layout="1"]) .wc-direct-result-tile {
+  border-radius: 14px;
+  border: 1px solid var(--entry-border);
+  background: var(--entry-surface);
+  box-shadow: none;
+  transition: border-color 0.15s ease;
+}
+.wc-direct-page
+  .wc-direct-result-gallery:not([data-result-layout="1"])
+  .wc-direct-result-tile:hover {
+  box-shadow: none;
+  border-color: var(--entry-border-strong);
+  transform: none;
+}
+.wc-direct-page .wc-direct-result-tile .wc-direct-result-controls button {
+  box-shadow: none;
+  background: var(--entry-surface-muted);
+  color: var(--entry-muted);
+  border-color: transparent;
+  border-radius: 9px;
+}
+.wc-direct-page .wc-direct-result-tile .wc-direct-result-controls button:hover:not(:disabled) {
+  background: var(--direct-selected);
+  color: var(--entry-jade);
+}
+.wc-direct-result-blank {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 18px;
+  color: var(--entry-muted);
+  font-size: 13px;
+}
+.wc-direct-result-blank svg {
+  width: 26px;
+  height: 26px;
+  stroke-width: 1.5;
+}
+@media (max-width: 1080px) {
+  .wc-direct-page .wc-direct-studio-body {
+    gap: 14px;
+  }
+  .wc-direct-page .wc-direct-studio-tabs {
+    padding-bottom: 13px;
+  }
+  .wc-direct-page .wc-direct-result {
+    min-height: 500px;
+  }
+}
+@media (max-width: 760px) {
+  .wc-direct-page .wc-direct-studio-tab-hint,
+  .wc-direct-studio-tabs > h2 {
+    display: none;
+  }
+  .wc-direct-page .wc-direct-studio-tablist {
+    width: 100%;
+  }
+  .wc-direct-page .wc-entry-section--generate {
+    padding: 12px;
+  }
+  .wc-direct-page .wc-direct-studio {
+    border-radius: 0;
+  }
+  .wc-direct-page .wc-direct-composer-body,
+  .wc-direct-page .wc-direct-result {
+    padding: 14px;
+  }
+}
+
+@keyframes wc-workbench-in {
+  from {
+    opacity: 0.5;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-wc-motion="lite"]) .wc-direct-page .wc-direct-studio-tablist::before {
+    transition: transform 215ms var(--wc-transition-ease);
+  }
+  :root:not([data-wc-motion="lite"])
+    .wc-direct-page
+    :is(.wc-direct-composer-header h3, .wc-direct-studio-tab-hint, .wc-direct-result-blank) {
+    animation: wc-workbench-in 180ms var(--wc-transition-ease);
+  }
+}

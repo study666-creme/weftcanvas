@@ -211,6 +211,9 @@ test("音频节点可用目录音频模型生成，结果回填为可播放音�
   await page.route("**/api/v1/wallet", (route) =>
     route.fulfill({ json: { ok: true, data: walletSummary(credits) } }),
   );
+  await page.route("**/api/v1/site-changes*", (route) =>
+    route.fulfill({ json: { ok: true, data: { entries: [] } } }),
+  );
   await page.route(/\/api\/v1\/announcements(?:\?.*)?$/, (route) =>
     route.fulfill({ json: { ok: true, data: { items: [] } } }),
   );

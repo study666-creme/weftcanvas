@@ -1,16 +1,5 @@
 import { type CanvasNodeKind } from "@weftcanvas/contracts";
-import {
-  Clapperboard,
-  Eraser,
-  Hand,
-  Palette,
-  Plus,
-  Puzzle,
-  Redo2,
-  Trash2,
-  Undo2,
-  Upload,
-} from "lucide-react";
+import { Clapperboard, Eraser, Hand, Palette, Redo2, Trash2, Undo2, Upload } from "lucide-react";
 import { useReactFlow } from "@xyflow/react";
 import { memo, useEffect, useRef, type RefObject } from "react";
 
@@ -20,10 +9,11 @@ import { findOpenNodePosition } from "../lib/node-placement";
 import { useCanvasStore } from "../state/canvas-store";
 import { useUiPreferencesStore } from "../state/ui-preferences-store";
 import { useUiShellStore } from "../state/ui-shell-store";
-import { useCreatableNodeDefinitions } from "../lib/node-registry";
+import { NodeCreateMenu } from "./node-create-menu";
 import type { InsertableAsset } from "../lib/insertable-asset";
 import type { WeftcanvasEdge, WeftcanvasNode } from "../types";
 import { AppearancePanel, AppearanceToolbar } from "./appearance-toolbar";
+import { EmptyCanvasHint } from "./empty-canvas-hint";
 import { CommunityRail } from "./community-rail";
 
 /**
@@ -78,7 +68,6 @@ export const BottomToolbar = memo(function BottomToolbar({
   const toggleAppearance = useUiShellStore((state) => state.toggleAppearance);
   const closeAppearance = useUiShellStore((state) => state.closeAppearance);
   const appearanceTriggerRef = useRef<HTMLButtonElement>(null);
-  const creatableNodes = useCreatableNodeDefinitions();
   const { getZoom, screenToFlowPosition, setCenter } = useReactFlow<
     WeftcanvasNode,
     WeftcanvasEdge
@@ -145,53 +134,9 @@ export const BottomToolbar = memo(function BottomToolbar({
 
   return (
     <>
+      <EmptyCanvasHint onCreate={createAtCenter} onImport={onImport} />
       <nav className="wc-create-rail" aria-label="创建工具" data-wc-tour="create-rail">
-        <div className="wc-create-rail-plus-wrapper">
-          <button
-            type="button"
-            className="wc-create-rail-plus"
-            aria-label="添加节点"
-            aria-haspopup="menu"
-            aria-expanded="false"
-            title="添加节点"
-          >
-            <Plus aria-hidden="true" />
-          </button>
-          <div className="wc-create-rail-popover" role="menu" aria-label="节点类型">
-            <div className="wc-node-picker-heading" aria-hidden="true">
-              <span className="wc-node-picker-heading-mark">
-                <Plus />
-              </span>
-              <span className="wc-node-picker-heading-copy">
-                <strong>添加节点</strong>
-                <small>选一个类型放到画布中心</small>
-              </span>
-            </div>
-            <div className="wc-node-picker-grid" role="group" aria-label="节点类型">
-              {creatableNodes.map((definition, index) => {
-                const Icon = definition.icon ?? Puzzle;
-                const label = definition.label();
-                return (
-                  <button
-                    key={definition.kind}
-                    type="button"
-                    role="menuitem"
-                    className="wc-node-picker-tile"
-                    data-kind={definition.kind}
-                    aria-label={`添加${label}`}
-                    style={{ animationDelay: `${Math.min(index, 8) * 16}ms` }}
-                    onClick={() => createAtCenter(definition.kind)}
-                  >
-                    <span className="wc-node-picker-tile-icon" aria-hidden="true">
-                      <Icon />
-                    </span>
-                    <span className="wc-node-picker-tile-label">{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+        <NodeCreateMenu onCreate={createAtCenter} />
         <span className="wc-create-rail-divider" aria-hidden="true" />
         <button type="button" aria-label="导入素材" title="导入素材" onClick={onImport}>
           <Upload aria-hidden="true" />

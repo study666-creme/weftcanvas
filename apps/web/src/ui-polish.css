@@ -500,16 +500,13 @@ input:-webkit-autofill:focus {
   opacity: 1;
 }
 
-.wc-connection-preview.is-valid .wc-connection-preview-base,
-.wc-workspace:has(.is-connection-drop-target) .wc-connection-preview-base {
+.wc-connection-preview.is-valid .wc-connection-preview-base {
   stroke: color-mix(in srgb, var(--wc-success) 76%, var(--wc-text));
   stroke-width: 2.2;
 }
 
 .wc-connection-preview.is-valid .wc-edge-energy--preview,
-.wc-workspace:has(.is-connection-drop-target) .wc-edge-energy--preview,
-.wc-connection-preview.is-valid .wc-edge-star-inbound--target,
-.wc-workspace:has(.is-connection-drop-target) .wc-edge-star-inbound--target {
+.wc-connection-preview.is-valid .wc-edge-star-inbound--target {
   stroke: color-mix(in srgb, var(--wc-success) 72%, var(--wc-text));
 }
 

@@ -7,10 +7,9 @@ import { skipOnboardingTour } from "./onboarding.fixture";
 
 /**
  * 首屏 = 工作台式主页（`.wc-home`）：左侧栏 + 首页概览（生成框 / 快速开始 / 最近项目 /
- * 创作历史 / 灵感模板）。旧营销落地页保留在 `/?view=landing`，末尾单独覆盖。
+ * 创作历史 / 灵感广场）。旧营销落地页保留在 `/?view=landing`，末尾单独覆盖。
  *
- * 匿名访客落到 `/` 会先看到登录优先页（账号服务未配置时同样如此），所以每个用例
- * 要么走「游客访问」（sessionStorage 标记），要么 mock 一个已登录会话。
+ * 根路径可以直接创作，独立账号入口在 /?view=login。
  */
 
 const IMAGE_FIXTURE = readFileSync(
@@ -18,16 +17,15 @@ const IMAGE_FIXTURE = readFileSync(
 );
 const VIDEO_FIXTURE = readFileSync(fileURLToPath(new URL("./video-frame.mp4", import.meta.url)));
 
-// 首屏第一次打开会自动弹新手教程，它的高亮卡片会盖住主页控件；
-// 教程本身由 e2e/onboarding.spec.ts 覆盖，这里先把它标记成已看过。
+// 教程本身由 e2e/onboarding.spec.ts 覆盖。
 test.beforeEach(async ({ page }) => {
   await skipOnboardingTour(page);
 });
 
 async function enterAsGuest(page: Page) {
-  await page.addInitScript(() => {
-    sessionStorage.setItem("weftcanvas:entry-guest:v1", "1");
-  });
+  await page.route("**/api/v1/auth/session*", (route) =>
+    route.fulfill({ json: { ok: true, data: null } }),
+  );
 }
 
 async function mockSignedIn(page: Page, displayName = "创作者") {
@@ -672,12 +670,13 @@ test("the topbar keeps every action complete on one line with a long account nam
     return [...element.querySelectorAll<HTMLElement>(".wc-home-topbar-actions > *")]
       .filter((action) => getComputedStyle(action).display !== "none")
       .map((action) => ({
-        label: action.textContent?.trim() ?? "",
+        label: action.innerText.replaceAll("\n", "").trim(),
         rows: rowsFor(action),
         clipped: action.scrollWidth > action.clientWidth + 1,
       }));
   });
   expect(actions.map((action) => action.label)).toEqual([
+    "", // Palette (closed popover labels are not part of the bar)
     "",
     `${displayName.slice(0, 1)}${displayName}`,
     "打开画布",
@@ -716,9 +715,7 @@ for (const { label, viewport, collapsed } of [
     await expect(home).toBeVisible();
     await expect(home).toHaveAttribute("data-sidebar", collapsed ? "collapsed" : "expanded");
     await expect(page.getByRole("button", { name: "模型" })).toContainText("Gpt Image 2.5 1k2k4k");
-    await expect(page.getByRole("button", { name: "背景", exact: true })).toContainText(
-      "transparent",
-    );
+    await expect(page.getByRole("button", { name: "背景", exact: true })).toContainText("透明");
     // 封面与作品缩略图真的画出来了（不是空状态）。缩略图进视口才读取，先滚到创作历史。
     await expect(page.getByRole("button", { name: "打开项目 雨夜霓虹海报" })).toBeVisible();
     await page.locator(".wc-home-work").first().scrollIntoViewIfNeeded();
@@ -733,7 +730,7 @@ for (const { label, viewport, collapsed } of [
       await expect(page.getByRole("button", { name: "打开侧栏" })).toBeVisible();
     } else {
       expect(layout.sidebar.left).toBe(0);
-      expect(layout.sidebar.width).toBe(collapsed ? 64 : 248);
+      expect(layout.sidebar.width).toBe(collapsed ? 64 : 206);
       await expect(page.getByRole("button", { name: "打开侧栏" })).toBeHidden();
     }
     await page.screenshot({
@@ -771,7 +768,7 @@ test("the collapsed sidebar keeps every destination reachable and remembers the 
     "我的项目",
     "创作历史",
     "资产库",
-    "灵感模板",
+    "灵感广场",
     "技能",
     "图片生成",
     "视频生成",
@@ -885,7 +882,6 @@ test("the custom cursor is live on the home dashboard without blocking clicks", 
 });
 
 test.describe("legacy landing page (?view=landing)", () => {
-  // 落地页预览对匿名访客会自动弹登录层（账号服务可用时）；mock 已登录会话保持自足。
   test.beforeEach(async ({ page }) => {
     await mockSignedIn(page);
   });
@@ -899,17 +895,22 @@ test.describe("legacy landing page (?view=landing)", () => {
     await expect(page.locator(".wc-home")).toHaveCount(0);
     const composer = gate.locator(".wc-entry-composer");
     await expect(composer.getByRole("button", { name: "模型" })).toContainText("画面生成模型");
+    await page.evaluate(() => {
+      const push = history.pushState.bind(history);
+      history.pushState = (data, unused, url) => {
+        if (url) document.documentElement.dataset.testHandoff = String(url);
+        push(data, unused, url);
+      };
+    });
 
     await composer.getByLabel("生成提示词").fill("雨夜城市，霓虹倒影");
     await composer.getByRole("button", { name: "生成图片" }).click();
-    await expect(page).toHaveURL(/\/generate\/image\?prompt=/);
-    const handoff = new URL(page.url());
+    await expect(page).toHaveURL(/\/generate\/image(?:[?]|$)/);
+    const captured = await page.locator("html").getAttribute("data-test-handoff");
+    const handoff = new URL(captured!, page.url());
+    expect(handoff.searchParams.get("prompt")).toBe("雨夜城市，霓虹倒影");
     expect(handoff.searchParams.get("model")).toBe("e2e-image-model");
     expect(handoff.searchParams.get("autosubmit")).toBe("1");
-
-    await page.goto("/?view=landing");
-    await page.locator(".wc-entry-inspirations > button").first().click();
-    await expect(page).toHaveURL(/\/generate\/image\?prompt=/);
   });
 
   test("the landing page has no horizontal overflow on a phone", async ({ page }) => {
@@ -926,4 +927,60 @@ test.describe("legacy landing page (?view=landing)", () => {
     expect(dimensions.documentScrollWidth).toBe(dimensions.documentClientWidth);
     expect(dimensions.scrollWidth).toBe(dimensions.clientWidth);
   });
+});
+
+test("短窗口、收起与窄屏抽屉都能直接看到所有主页入口", async ({ page }, info) => {
+  await page.goto("/");
+  const sidebar = page.locator(".wc-home-sidebar");
+  const nav = sidebar.locator(".wc-home-sidebar-scroll");
+  const libraryUrl = process.env.VITE_CARD_LIBRARY_SITE_URL;
+  if (libraryUrl) {
+    await expect(sidebar.getByRole("link", { name: "卡片库" })).toHaveAttribute("href", libraryUrl);
+  }
+  const measure = async () => {
+    await expect(sidebar.getByRole("link", { name: "创作画布" })).toBeInViewport();
+    await expect(sidebar.getByText("灵感模板")).toHaveCount(0);
+    const geometry = await nav.evaluate((node) => {
+      const bounds = node.getBoundingClientRect();
+      const entries = [...node.querySelectorAll("button,a")];
+      return {
+        scroll: node.scrollHeight - node.clientHeight,
+        count: entries.length,
+        hidden: entries
+          .filter((el) => {
+            const rect = el.getBoundingClientRect();
+            return (
+              rect.width < 1 ||
+              rect.height < 25 ||
+              rect.top < bounds.top - 1 ||
+              rect.bottom > bounds.bottom + 1
+            );
+          })
+          .map((el) => el.getAttribute("aria-label")),
+      };
+    });
+    expect(geometry.count).toBeGreaterThanOrEqual(libraryUrl ? 11 : 10);
+    expect(geometry.hidden).toEqual([]);
+    expect(geometry.scroll, JSON.stringify(page.viewportSize())).toBeLessThanOrEqual(1);
+  };
+  for (const [width, height] of [
+    [1440, 900],
+    [1440, 780],
+    [1440, 768],
+    [1366, 620],
+    [1366, 601],
+    [1234, 548],
+    [1024, 500],
+    [1024, 480],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await measure();
+    if (height === 548) await page.screenshot({ path: info.outputPath("short-home.png") });
+    await sidebar.getByRole("button", { name: "收起侧栏" }).click();
+    await measure();
+    await sidebar.getByRole("button", { name: "展开侧栏" }).click();
+  }
+  await page.setViewportSize({ width: 390, height: 548 });
+  await page.getByRole("button", { name: "打开侧栏" }).click();
+  await measure();
 });

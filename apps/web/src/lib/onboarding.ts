@@ -56,7 +56,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
     surface: ".wc-home, .wc-entry-gate",
     placement: "right",
     title: "先去简易工作台",
-    body: "生成图片、视频、音频都从简易工作台开始，不用打开画布。点左侧「快速生成」里任意一个入口进去看看。",
+    body: "点亮起的「图片生成」，试着把一句话变成画面。视频和音频也可以从这里开始。",
     primaryLabel: "去简易工作台",
     action: "goto-workbench",
   },

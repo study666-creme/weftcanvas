@@ -11,6 +11,7 @@ import "./appearance-packs/amber-edge";
 // 样式）由 canvas-route.tsx / direct-generation-page.tsx 经 workbench-styles.css
 // 懒加载，登录首屏不再下载它们。
 import "./styles.css";
+import "./studio-palette.css";
 import "./entry-gate.css";
 import "./canvas-entry-loader.css";
 import "./ui-polish.css";

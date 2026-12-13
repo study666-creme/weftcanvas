@@ -428,6 +428,38 @@
   --tier: var(--wc-tier-pro);
   --tier-soft: var(--wc-tier-pro-soft);
 }
+/* 超级会员：最高档走通栏卡，让 ¥500 档在四张方案卡下方形成清晰的“顶配”层。 */
+.wc-membership-plan.is-super {
+  grid-column: 1 / -1;
+  --tier: var(--wc-tier-member);
+  --tier-soft: var(--wc-tier-member-soft);
+  border-color: color-mix(in srgb, var(--tier) 38%, var(--wc-border));
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--tier-soft) 42%, transparent) 0%,
+      transparent 58%
+    ),
+    color-mix(in srgb, var(--wc-surface-muted) 74%, var(--wc-canvas));
+}
+.wc-membership-plan.is-super .wc-membership-plan-head {
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--tier-soft) 68%, transparent) 0%,
+      transparent 72%
+    ),
+    color-mix(in srgb, var(--wc-surface-raised) 62%, transparent);
+}
+.wc-membership-plan.is-super .wc-membership-plan-features {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 16px;
+}
+@media (max-width: 540px) {
+  .wc-membership-plan.is-super .wc-membership-plan-features {
+    grid-template-columns: 1fr;
+  }
+}
 .wc-membership-plan.is-member {
   --tier: var(--wc-tier-member);
   --tier-soft: var(--wc-tier-member-soft);

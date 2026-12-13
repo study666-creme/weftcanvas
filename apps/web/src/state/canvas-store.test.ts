@@ -4,7 +4,12 @@ import type { PublicGenerationJob } from "@weftcanvas/contracts";
 import { createCanvasNode } from "../lib/node-factory";
 import { generationParametersAspectRatio, parseMediaAspectRatio } from "../lib/node-size";
 import type { WeftcanvasNode } from "../types";
-import { queueCanvasNodePositionChanges, selectProject, useCanvasStore } from "./canvas-store";
+import {
+  computeBatchPromptBody,
+  queueCanvasNodePositionChanges,
+  selectProject,
+  useCanvasStore,
+} from "./canvas-store";
 import { useUiPreferencesStore } from "./ui-preferences-store";
 
 describe("canvas reference lifecycle", () => {
@@ -1550,3 +1555,97 @@ function imageArtifact(id: string): PublicGenerationJob["artifacts"][number] {
     createdAt: "2026-07-15T10:00:00.000Z",
   };
 }
+
+describe("batch prompt edit", () => {
+  beforeEach(() => {
+    useCanvasStore.setState({
+      nodes: [],
+      edges: [],
+      groups: [],
+      past: [],
+      future: [],
+      transactionBase: null,
+      clipboard: null,
+      activeToolbarNodeId: null,
+      saveState: "saved",
+      viewport: { x: 0, y: 0, zoom: 0.9 },
+    });
+  });
+
+  const bodyOf = (id: string) =>
+    useCanvasStore.getState().nodes.find((node) => node.id === id)?.data.body;
+
+  it("computes replace / append / findReplace bodies and skips no-op specs", () => {
+    expect(computeBatchPromptBody("原文", { mode: "replace", text: "新词" })).toBe("新词");
+    expect(computeBatchPromptBody("原文", { mode: "replace", text: "原文" })).toBeNull();
+    expect(computeBatchPromptBody("原文", { mode: "append", text: "追加" })).toBe("原文\n追加");
+    expect(computeBatchPromptBody("原文\n", { mode: "append", text: "追加" })).toBe("原文\n追加");
+    expect(computeBatchPromptBody("", { mode: "append", text: "追加" })).toBe("追加");
+    expect(
+      computeBatchPromptBody("黄昏的老街", { mode: "findReplace", find: "黄昏", replace: "深夜" }),
+    ).toBe("深夜的老街");
+    expect(
+      computeBatchPromptBody("黄昏的老街", { mode: "findReplace", find: "", replace: "x" }),
+    ).toBeNull();
+  });
+
+  it("rewrites only prompt-capable kinds and collapses the batch into one undo step", () => {
+    const imageA = createCanvasNode("image", { x: 0, y: 0 }, { body: "第一张的提示词" });
+    imageA.id = "image-a";
+    const imageB = createCanvasNode("image", { x: 200, y: 0 }, { body: "第二张" });
+    imageB.id = "image-b";
+    const note = createCanvasNode("text", { x: 400, y: 0 }, { body: "笔记内容" });
+    note.id = "note";
+    useCanvasStore.setState({ nodes: [imageA, imageB, note] });
+
+    const changed = useCanvasStore
+      .getState()
+      .applyBatchPromptEdit([imageA.id, imageB.id, note.id], {
+        mode: "append",
+        text: "电影感打光",
+      });
+
+    expect(changed).toEqual([imageA.id, imageB.id]);
+    expect(bodyOf(imageA.id)).toBe("第一张的提示词\n电影感打光");
+    expect(bodyOf(imageB.id)).toBe("第二张\n电影感打光");
+    expect(bodyOf(note.id)).toBe("笔记内容");
+    // 整批一次撤销：一条历史记录，undo 同时还原两个节点。
+    expect(useCanvasStore.getState().past).toHaveLength(1);
+    useCanvasStore.getState().undo();
+    expect(bodyOf(imageA.id)).toBe("第一张的提示词");
+    expect(bodyOf(imageB.id)).toBe("第二张");
+  });
+
+  it("supports whole-batch replace and find-replace, skipping unchanged bodies", () => {
+    const imageA = createCanvasNode("image", { x: 0, y: 0 }, { body: "黄昏的老街" });
+    imageA.id = "image-a";
+    const imageB = createCanvasNode("image", { x: 200, y: 0 }, { body: "别的提示词" });
+    imageB.id = "image-b";
+    useCanvasStore.setState({ nodes: [imageA, imageB] });
+
+    expect(
+      useCanvasStore.getState().applyBatchPromptEdit([imageA.id, imageB.id], {
+        mode: "findReplace",
+        find: "黄昏",
+        replace: "深夜",
+      }),
+    ).toEqual([imageA.id]);
+    expect(bodyOf(imageA.id)).toBe("深夜的老街");
+    expect(bodyOf(imageB.id)).toBe("别的提示词");
+
+    expect(
+      useCanvasStore
+        .getState()
+        .applyBatchPromptEdit([imageA.id], { mode: "replace", text: "统一提示词" }),
+    ).toEqual([imageA.id]);
+    expect(bodyOf(imageA.id)).toBe("统一提示词");
+
+    // find 为空时整批跳过，绝不把提示词清空。
+    expect(
+      useCanvasStore
+        .getState()
+        .applyBatchPromptEdit([imageA.id], { mode: "findReplace", find: "", replace: "x" }),
+    ).toEqual([]);
+    expect(bodyOf(imageA.id)).toBe("统一提示词");
+  });
+});

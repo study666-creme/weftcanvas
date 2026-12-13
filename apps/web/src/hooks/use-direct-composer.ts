@@ -37,6 +37,12 @@ import { useGenerationStore } from "../state/generation-store";
 export const DIRECT_COMPOSER_PROMPT_MAX = 4000;
 
 type MaterialKind = "image" | "video" | "audio";
+export type ComposerDraft = {
+  mode: DirectModality;
+  prompt: string;
+  modelId: string;
+  parameters: Record<string, unknown>;
+};
 
 /**
  * 首页生成框的全部状态与行为（模式 / 模型 / 参数 / 参考素材上传 / @ 引用 / 提交）。
@@ -45,11 +51,21 @@ type MaterialKind = "image" | "video" | "audio";
  * 只把提示词、模型与参数编码进 URL 交给 /generate 工作台，由工作台读取共享的
  * 参考素材 store 并自动提交一次（与原入口行为完全一致）。
  */
-export function useDirectComposer({ uploadKeyPrefix = "entry-material" } = {}) {
-  const [mode, setMode] = useState<DirectModality>("image");
-  const [prompt, setPrompt] = useState("");
-  const [modelId, setModelId] = useState("");
-  const [parameters, setParameters] = useState<Record<string, unknown>>({});
+export function useDirectComposer({
+  uploadKeyPrefix = "entry-material",
+  initialDraft,
+  onOpenWorkbench,
+}: {
+  uploadKeyPrefix?: string;
+  initialDraft?: ComposerDraft;
+  onOpenWorkbench: (modality: DirectModality, search?: string) => void;
+}) {
+  const [mode, setMode] = useState<DirectModality>(initialDraft?.mode ?? "image");
+  const [prompt, setPrompt] = useState(initialDraft?.prompt ?? "");
+  const [modelId, setModelId] = useState(initialDraft?.modelId ?? "");
+  const [parameters, setParameters] = useState<Record<string, unknown>>(
+    initialDraft?.parameters ?? {},
+  );
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [mentionRange, setMentionRange] = useState<{
@@ -128,6 +144,15 @@ export function useDirectComposer({ uploadKeyPrefix = "entry-material" } = {}) {
 
   const setParameter = (name: string, value: unknown) =>
     setParameters((current) => ({ ...current, [name]: value }));
+
+  const restoreDraft = (draft: ComposerDraft) => {
+    setMode(draft.mode);
+    setPrompt(draft.prompt);
+    setModelId(draft.modelId);
+    setParameters(draft.parameters);
+    setMentionRange(null);
+    setUploadError(null);
+  };
 
   const mentionCandidates = useMemo(() => directMentionCandidates(references), [references]);
   const visibleMentionCandidates = useMemo(() => {
@@ -308,12 +333,11 @@ export function useDirectComposer({ uploadKeyPrefix = "entry-material" } = {}) {
     if (files.length) void uploadFiles(files);
   };
 
-  /** 编码当前模型与参数，交给 /generate 工作台（自动提交一次）。 */
-  const generateUrl = (modality: DirectModality, text: string, { carryModel = true } = {}) => {
+  const openWorkbench = (modality: DirectModality, text: string, autosubmit: boolean) => {
     const query = new URLSearchParams();
     const trimmed = text.trim();
     if (trimmed) query.set("prompt", trimmed);
-    if (carryModel && modality === mode) {
+    if (autosubmit && modality === mode) {
       if (model?.id) query.set("model", model.id);
       for (const parameter of editableParameters) {
         const value = parameters[parameter.name];
@@ -324,17 +348,14 @@ export function useDirectComposer({ uploadKeyPrefix = "entry-material" } = {}) {
     // Mark this as an intentional handoff: the workbench reads the shared
     // reference store for uploaded materials and auto-submits once with the
     // prompt + mentions the user already composed here.
-    query.set("autosubmit", "1");
+    if (autosubmit) query.set("autosubmit", "1");
     const suffix = query.toString();
-    return `/generate/${modality}${suffix ? `?${suffix}` : ""}`;
+    onOpenWorkbench(modality, suffix ? `?${suffix}` : undefined);
   };
 
-  const goGenerate = (modality: DirectModality, text: string) => {
-    // 工作台对游客开放：未配置 API / 未登录时由工作台内诚实拦截并指向设置。
-    window.location.assign(generateUrl(modality, text));
-  };
-
-  const submit = () => goGenerate(mode, prompt);
+  const openDraft = (modality: DirectModality, text: string) =>
+    openWorkbench(modality, text, false);
+  const submit = () => openWorkbench(mode, prompt, true);
 
   /** 文本框按键：@ 引用菜单导航优先，其次 Enter 提交（Shift+Enter 换行）。 */
   const handlePromptKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -370,6 +391,8 @@ export function useDirectComposer({ uploadKeyPrefix = "entry-material" } = {}) {
 
   return {
     mode,
+    modelId,
+    restoreDraft,
     changeMode,
     prompt,
     updatePrompt,
@@ -398,8 +421,7 @@ export function useDirectComposer({ uploadKeyPrefix = "entry-material" } = {}) {
     onDragOver,
     onDragLeave,
     onPaste,
-    generateUrl,
-    goGenerate,
+    openDraft,
     submit,
     handlePromptKeyDown,
   };

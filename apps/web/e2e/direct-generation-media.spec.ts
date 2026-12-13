@@ -351,7 +351,10 @@ test("direct image result swaps atomically after decode and keeps fixed geometry
 
   // 慢速服务端媒体期间：没有 img、有固定尺寸占位、画布/表单保持可交互。
   await expect(tile.getByRole("status")).toBeVisible();
-  await expect(tile.getByText("正在读取结果")).toBeVisible();
+  await expect(tile.getByText("正在读取结果", { exact: true })).toBeVisible();
+  // 任务已经完成、等的是文件：这句必须写在卡片里，否则用户无法区分
+  // 「还在出图」和「图已经出来了但读不出来」。
+  await expect(tile).toContainText("生成本身已完成");
   await expect.poll(mocks.readImageReads).toBeGreaterThan(0);
   expect(await tile.locator("img").count()).toBe(0);
 
@@ -374,7 +377,7 @@ test("direct image result swaps atomically after decode and keeps fixed geometry
   const image = tile.locator("img[alt='生成的图片结果']");
   await expect(image).toHaveCount(1);
   await expect.poll(() => imageNonBlackRatio(image)).toBeGreaterThan(0.02);
-  await expect(tile.getByText("正在读取结果")).toHaveCount(0);
+  await expect(tile.getByText("正在读取结果", { exact: true })).toHaveCount(0);
   // decode 后单次出现：等待后仍然只有一张。
   await page.waitForTimeout(400);
   await expect(image).toHaveCount(1);
@@ -396,7 +399,7 @@ test("direct image result 404 shows a retryable error and recovers without a bro
   const tile = studio.locator(".wc-direct-result-tile");
 
   await expect(tile.getByRole("alert")).toBeVisible();
-  await expect(tile).toContainText("结果加载失败");
+  await expect(tile).toContainText("结果读取失败");
   expect(await tile.locator("img").count()).toBe(0);
   const errorBox = await tile.boundingBox();
 
@@ -428,7 +431,7 @@ test("direct video result keeps a fixed-ratio placeholder until the first frame"
 
   const frame = studio.locator(".wc-direct-result-media--video");
   await expect(frame.getByRole("status")).toBeVisible();
-  await expect(frame.getByText("正在读取结果")).toBeVisible();
+  await expect(frame.getByText("正在读取结果", { exact: true })).toBeVisible();
   await expect.poll(mocks.readVideoReads).toBeGreaterThan(0);
 
   const video = frame.locator("video");
@@ -458,12 +461,12 @@ test("direct video result keeps a fixed-ratio placeholder until the first frame"
     Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(frame.getByText("正在读取结果")).toBeVisible();
+  await expect(frame.getByText("正在读取结果", { exact: true })).toBeVisible();
   await expect(frame.getByRole("alert")).toHaveCount(0);
 
   mocks.releaseSlowVideo();
   await expect(frame).toHaveClass(/is-ready/, { timeout: 10_000 });
-  await expect(frame.getByText("正在读取结果")).toHaveCount(0);
+  await expect(frame.getByText("正在读取结果", { exact: true })).toHaveCount(0);
   await expect
     .poll(() => video.evaluate((element) => element.readyState))
     .toBeGreaterThanOrEqual(2);
@@ -487,12 +490,12 @@ test("direct video result 404 shows a retryable error and recovers", async ({ pa
 
   const frame = studio.locator(".wc-direct-result-media--video");
   await expect(frame.getByRole("alert")).toBeVisible();
-  await expect(frame).toContainText("结果加载失败");
+  await expect(frame).toContainText("成片读取失败");
 
   mocks.setVideoMode("ok");
   await frame.getByRole("button", { name: "重新加载" }).click();
   await expect(frame).toHaveClass(/is-ready/, { timeout: 10_000 });
-  await expect(frame.getByText("结果加载失败")).toHaveCount(0);
+  await expect(frame.getByText("成片读取失败")).toHaveCount(0);
 });
 
 test("direct studio refresh restores the completed job without a duplicate POST", async ({
@@ -531,7 +534,7 @@ test("mobile direct image result stays atomic and inside the viewport while a sl
   await submitImage(page);
   const studio = page.locator("[data-direct-generation]");
   const tile = studio.locator(".wc-direct-result-tile");
-  await expect(tile.getByText("正在读取结果")).toBeVisible();
+  await expect(tile.getByText("正在读取结果", { exact: true })).toBeVisible();
   await expect.poll(mocks.readImageReads).toBeGreaterThan(0);
   expect(await tile.locator("img").count()).toBe(0);
 
@@ -553,4 +556,28 @@ test("mobile direct image result stays atomic and inside the viewport while a sl
   }));
   expect(documentAfter.scrollWidth).toBe(documentAfter.width);
   await page.screenshot({ path: testInfo.outputPath("mobile-direct-image-atomic.png") });
+});
+
+test("a slow result read reports its real wait instead of an endless plain spinner", async ({
+  page,
+}, testInfo) => {
+  // 生产反馈：任务已经「已完成」，右侧卡片却一直只写「正在读取结果」，用户
+  // 无法判断到底是在出图还是失败了。这里验证等待数秒后文案会如实点出已经
+  // 等了多久——仍然没有结果、也绝不弹假的失败。
+  const mocks = await mockDirectMediaApis(page, { image: "slow" });
+  await page.goto("/generate/image");
+
+  await submitImage(page);
+  const tile = page.locator("[data-direct-generation] .wc-direct-result-tile");
+  await expect(tile).toContainText("生成本身已完成");
+  await expect.poll(mocks.readImageReads).toBeGreaterThan(0);
+
+  // 超过 8 秒慢读阈值后，文案带上真实等待时长，界面不再是一句静止的空话。
+  await expect(tile).toContainText(/正在读取结果（已等待 \d+ 秒）/, { timeout: 15_000 });
+  await expect(tile.getByRole("alert")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("direct-image-slow-read-wait.png") });
+
+  mocks.releaseSlowImage();
+  await expect(tile.locator("img[alt='生成的图片结果']")).toHaveCount(1);
+  await expect(tile).not.toContainText("已等待");
 });

@@ -1,5 +1,5 @@
 import { Hand, HandGrab } from "lucide-react";
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 // 组件自带样式：AppCursor 挂在 App 顶层、全路由共享，不能依赖工作区懒加载的
@@ -51,7 +51,7 @@ const LINK_TARGETS = [
 
 function cursorModeFromTarget(target: EventTarget | null): CursorMode {
   if (!(target instanceof Element)) return "default";
-  if (target.closest("audio, [data-wc-native-cursor]")) return "native";
+  if (target.closest("audio, dialog[open], [data-wc-native-cursor]")) return "native";
   if (
     target.closest(
       "input:not([type='range']):not([type='checkbox']):not([type='radio']), textarea, [contenteditable]:not([contenteditable='false']), [role='textbox']",
@@ -78,11 +78,31 @@ function isFinePointerEvent(event: PointerEvent) {
 
 export const AppCursor = memo(function AppCursor() {
   const cursorStyle = useUiPreferencesStore((state) => state.cursorStyle);
+  const [reduced, setReduced] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReduced(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const panActive = useCursorInteractionStore((state) => state.panActive);
   const rootRef = useRef<HTMLDivElement>(null);
   const pointerRef = useRef<HTMLDivElement>(null);
   const panActiveRef = useRef(panActive);
   const syncModeRef = useRef<(() => void) | null>(null);
+
+  // Do not overwrite is-visible / is-pan / is-down when changing artwork.
+  // React owns the fixed base class; modeshifts are imperative.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const name = `wc-app-cursor--${cursorStyle}`;
+    root?.classList.add(name);
+    return () => root?.classList.remove(name);
+  }, [cursorStyle]);
 
   useEffect(() => {
     panActiveRef.current = panActive;
@@ -92,7 +112,7 @@ export const AppCursor = memo(function AppCursor() {
   useEffect(() => {
     const root = rootRef.current;
     const pointer = pointerRef.current;
-    if (!root || !pointer) return;
+    if (reduced || !root || !pointer) return;
 
     let lastTarget: EventTarget | null = null;
     let currentMode: CursorMode = "default";
@@ -104,14 +124,14 @@ export const AppCursor = memo(function AppCursor() {
     // 的那段时间屏幕上没有光标——观感就是"光标不见了/发黏"，这是自绘光标最
     // 容易被误判成卡顿的一处。
     const show = () => {
-      document.documentElement.classList.add("has-wc-cursor");
       if (visible) return;
+      document.documentElement.classList.add("has-wc-cursor");
       visible = true;
       root.classList.add("is-visible");
     };
     const hide = () => {
-      document.documentElement.classList.remove("has-wc-cursor");
       if (!visible) return;
+      document.documentElement.classList.remove("has-wc-cursor");
       visible = false;
       root.classList.remove("is-visible");
     };
@@ -220,50 +240,79 @@ export const AppCursor = memo(function AppCursor() {
       release();
       hide();
     };
+    // A document-level :has(dialog[open]) selector invalidates every SPAN
+    // and handle on the board when XYFlow inserts a toolbar. Listen instead.
+    const dialogChanged = (event: Event) => {
+      const dialog = event.target;
+      if (!(dialog instanceof HTMLDialogElement)) return;
+      if (dialog.open) setMode("native");
+      else {
+        lastTarget = null;
+        setMode("default");
+      }
+    };
     const visibilityChanged = () => {
       if (document.visibilityState !== "visible") reset();
     };
 
     if (supportsRawUpdate) window.addEventListener("pointerrawupdate", rawMove, { passive: true });
     window.addEventListener("pointermove", move, { passive: true });
-    window.addEventListener("pointerdown", down, { passive: true });
-    window.addEventListener("pointerup", release, { passive: true });
+    window.addEventListener("pointerdown", down, { passive: true, capture: true });
+    window.addEventListener("pointerup", release, { passive: true, capture: true });
     window.addEventListener("pointercancel", release, { passive: true });
     window.addEventListener("blur", reset);
     document.addEventListener("mouseleave", hide);
-    document.addEventListener("mouseenter", show);
     document.addEventListener("visibilitychange", visibilityChanged);
+    document.addEventListener("toggle", dialogChanged, true);
+    document.addEventListener("close", dialogChanged, true);
 
     return () => {
       syncModeRef.current = null;
       if (frame) window.cancelAnimationFrame(frame);
-      document.documentElement.classList.remove("has-wc-cursor");
+      hide();
+      root.classList.remove("is-down", "is-pan-grabbing");
+      applyMode(root, "default");
       if (supportsRawUpdate) window.removeEventListener("pointerrawupdate", rawMove);
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerdown", down);
-      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", release, true);
       window.removeEventListener("pointercancel", release);
       window.removeEventListener("blur", reset);
       document.removeEventListener("mouseleave", hide);
-      document.removeEventListener("mouseenter", show);
       document.removeEventListener("visibilitychange", visibilityChanged);
+      document.removeEventListener("toggle", dialogChanged, true);
+      document.removeEventListener("close", dialogChanged, true);
     };
-  }, []);
+  }, [reduced]);
 
   return createPortal(
-    <div
-      ref={rootRef}
-      className={`wc-app-cursor wc-app-cursor--${cursorStyle}`}
-      data-testid="app-cursor"
-      aria-hidden="true"
-    >
+    <div ref={rootRef} className="wc-app-cursor" data-testid="app-cursor" aria-hidden="true">
       <div ref={pointerRef} className="wc-app-cursor-pointer">
         <svg className="wc-app-cursor-arrow" viewBox="0 0 28 32" focusable="false">
           <path
             className="wc-app-cursor-arrow-shell"
-            d="M4.3 3.1 23.2 18.4l-8.1 1.1-4.4 8.8L4.3 3.1Z"
+            d={
+              cursorStyle === "orbit"
+                ? "M4 3 24 15.5 14 17 9 26Z"
+                : "M4.3 3.1 23.2 18.4l-8.1 1.1-4.4 8.8L4.3 3.1Z"
+            }
           />
-          <path className="wc-app-cursor-arrow-core" d="M6.9 8.1 18 17.1l-5.1.7-2.8 5.7L6.9 8.1Z" />
+          <path
+            className="wc-app-cursor-arrow-core"
+            d={
+              cursorStyle === "orbit"
+                ? "M4 3 14 17 9 26Z"
+                : "M6.9 8.1 18 17.1l-5.1.7-2.8 5.7L6.9 8.1Z"
+            }
+          />
+          {cursorStyle === "orbit" && (
+            <path
+              d="m21 20 1.2 3.8L26 25l-3.8 1.2L21 30l-1.2-3.8L16 25l3.8-1.2Z"
+              fill="#ffe3ac"
+              stroke="#182438"
+              strokeWidth=".8"
+            />
+          )}
         </svg>
         <Hand className="wc-app-cursor-hand wc-app-cursor-hand--classic" strokeWidth={1.9} />
         <HandGrab className="wc-app-cursor-hand wc-app-cursor-hand--precision" strokeWidth={1.8} />

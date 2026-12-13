@@ -1,3 +1,4 @@
+import { useAssetBatch } from "./asset-batch";
 import type { CanvasMedia } from "@weftcanvas/contracts";
 import {
   Boxes,
@@ -37,6 +38,7 @@ import {
   type ProjectAssetKind,
 } from "../lib/asset-library-store";
 import { readMedia } from "../lib/media-store";
+import { CardHoverPreview, type CardHoverPreviewSource } from "./card-hover-preview";
 import { useDismissOnOutsideClick } from "../hooks/use-dismiss-on-outside-click";
 import { useMediaThumbUrl, useMediaUrl } from "../hooks/use-media-url";
 import { useCanvasStore } from "../state/canvas-store";
@@ -102,6 +104,9 @@ export const ProjectAssetPanel = memo(function ProjectAssetPanel({
   const [promptDraft, setPromptDraft] = useState("");
   const [promptNameDraft, setPromptNameDraft] = useState("");
   const [savingPrompt, setSavingPrompt] = useState(false);
+  // 工作资产库与全局资产库共用同一套悬停大图快览：先秒开缩略图，原图就绪后
+  // 原位换上；媒体同样走 thumb 变体，不会因为悬停去拉 2K 原图。
+  const [hoverPreview, setHoverPreview] = useState<CardHoverPreviewSource | null>(null);
   const categoryInputRef = useRef<HTMLInputElement>(null);
   const newCategoryInputRef = useRef<HTMLInputElement>(null);
   const itemInputRef = useRef<HTMLInputElement>(null);
@@ -184,6 +189,15 @@ export const ProjectAssetPanel = memo(function ProjectAssetPanel({
     });
   }, [categoryFilter, items, kindFilter, query]);
 
+  const scope = useProjectAssetStore((state) => state.scopeId);
+  const refresh = useProjectAssetStore((state) => state.refresh);
+  const batch = useAssetBatch({
+    visible: filtered,
+    filter: JSON.stringify([open, categoryFilter, kindFilter, query]),
+    categories,
+    scope: open ? (scope ?? "") : "",
+    refresh,
+  });
   if (!open) return null;
 
   const categoryOf = (item: ProjectAssetItem) =>
@@ -445,6 +459,7 @@ export const ProjectAssetPanel = memo(function ProjectAssetPanel({
               type="button"
               className="wc-workspace-assets-add-prompt"
               aria-label="新增提示词资产"
+              disabled={batch.active}
               title="新增提示词"
               onClick={() => {
                 setPromptEditorOpen(true);
@@ -455,9 +470,10 @@ export const ProjectAssetPanel = memo(function ProjectAssetPanel({
               <Type aria-hidden="true" />
               <span>提示词</span>
             </button>
+            {batch.trigger}
           </div>
-
-          {promptEditorOpen ? (
+          {batch.toolbar}
+          {!batch.active && promptEditorOpen ? (
             <div className="wc-workspace-assets-prompt-editor">
               <textarea
                 ref={promptInputRef}
@@ -535,10 +551,10 @@ export const ProjectAssetPanel = memo(function ProjectAssetPanel({
               <div className="wc-workspace-assets-grid">
                 {filtered.map((item, index) => (
                   <article
-                    className="wc-workspace-asset-card"
+                    className={"wc-workspace-asset-card" + (batch.active ? " wc-batch-item" : "")}
                     key={item.id}
                     style={{ ["--stagger-i" as string]: Math.min(index, 12) }}
-                    tabIndex={0}
+                    tabIndex={batch.active ? -1 : 0}
                     aria-label={`${item.name}，${kindLabel(item.kind)}`}
                     onDoubleClick={() => void insertItem(item)}
                     onKeyDown={(event) => {
@@ -547,8 +563,23 @@ export const ProjectAssetPanel = memo(function ProjectAssetPanel({
                       void insertItem(item);
                     }}
                   >
+                    {batch.checkbox(item)}
                     <div className="wc-workspace-asset-preview">
-                      <AssetPreview item={item} />
+                      <AssetPreview
+                        item={item}
+                        onHoverStart={(url, kind) =>
+                          setHoverPreview({
+                            key: item.id,
+                            title: item.name,
+                            thumbnailUrl: url,
+                            mediaKind: kind,
+                            resolveImages: async () => [url],
+                          })
+                        }
+                        onHoverEnd={() =>
+                          setHoverPreview((current) => (current?.key === item.id ? null : current))
+                        }
+                      />
                     </div>
                     {editingItemId === item.id ? (
                       <input
@@ -632,6 +663,7 @@ export const ProjectAssetPanel = memo(function ProjectAssetPanel({
           }}
         />
       ) : null}
+      <CardHoverPreview source={hoverPreview} />
     </section>
   );
 });
@@ -795,7 +827,15 @@ function PanelMenu({
   );
 }
 
-function AssetPreview({ item }: { item: ProjectAssetItem }) {
+function AssetPreview({
+  item,
+  onHoverStart,
+  onHoverEnd,
+}: {
+  item: ProjectAssetItem;
+  onHoverStart?: (url: string, kind: "image" | "video") => void;
+  onHoverEnd?: () => void;
+}) {
   if (item.kind === "prompt") {
     return (
       <div className="wc-workspace-asset-preview-text">
@@ -804,15 +844,26 @@ function AssetPreview({ item }: { item: ProjectAssetItem }) {
       </div>
     );
   }
-  return <MediaPreview media={item.media} kind={item.kind} />;
+  return (
+    <MediaPreview
+      media={item.media}
+      kind={item.kind}
+      onHoverStart={onHoverStart}
+      onHoverEnd={onHoverEnd}
+    />
+  );
 }
 
 function MediaPreview({
   media,
   kind,
+  onHoverStart,
+  onHoverEnd,
 }: {
   media: CanvasMedia | null;
   kind: Exclude<ProjectAssetKind, "prompt">;
+  onHoverStart?: (url: string, kind: "image" | "video") => void;
+  onHoverEnd?: () => void;
 }) {
   const thumb = useMediaThumbUrl(kind === "image" ? media : null);
   const video = useMediaUrl(kind === "video" ? media : null);
@@ -823,8 +874,17 @@ function MediaPreview({
       </div>
     );
   if (kind === "image") {
-    return thumb.url && !thumb.missing ? (
-      <img src={thumb.url} alt="" loading="lazy" />
+    const url = thumb.url && !thumb.missing ? thumb.url : null;
+    return url ? (
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onMouseEnter={() => onHoverStart?.(url, "image")}
+        onMouseLeave={() => onHoverEnd?.()}
+      />
     ) : (
       <div className="wc-workspace-asset-preview-placeholder" aria-hidden="true">
         <ImageIcon />
@@ -832,8 +892,17 @@ function MediaPreview({
     );
   }
   if (kind === "video") {
-    return video.url && !video.missing ? (
-      <video src={video.url} muted preload="metadata" tabIndex={-1} />
+    const url = video.url && !video.missing ? video.url : null;
+    return url ? (
+      <video
+        src={url}
+        muted
+        preload="none"
+        playsInline
+        tabIndex={-1}
+        onMouseEnter={() => onHoverStart?.(url, "video")}
+        onMouseLeave={() => onHoverEnd?.()}
+      />
     ) : (
       <div className="wc-workspace-asset-preview-placeholder" aria-hidden="true">
         <Film />

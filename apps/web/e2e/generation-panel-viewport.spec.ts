@@ -506,6 +506,12 @@ async function installNetworkGuard(page: Page, network: NetworkState) {
 }
 
 async function installCanvasApiMocks(page: Page) {
+  await page.route("**/api/v1/announcements*", (route) =>
+    route.fulfill({ json: { ok: true, data: { items: [] } } }),
+  );
+  await page.route("**/api/v1/site-changes*", (route) =>
+    route.fulfill({ json: { ok: true, data: { entries: [] } } }),
+  );
   const now = new Date();
   const fetchedAt = new Date(now.getTime() - 1_000);
   const expiresAt = new Date(now.getTime() + 60_000);

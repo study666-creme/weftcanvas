@@ -9,6 +9,7 @@ import {
   PenTool,
   ScanFace,
   ScanLine,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -44,6 +45,7 @@ type NodeActionToolbarProps = {
   onFaceGrid: () => void;
   onAnnotate: () => void;
   onCaptureVideoFrame: () => void;
+  onPublishVideo: () => void;
   onOpenDirector: () => void;
   onUpload: () => void;
   onDelete: () => void;
@@ -65,6 +67,7 @@ export function NodeActionToolbar({
   onFaceGrid,
   onAnnotate,
   onCaptureVideoFrame,
+  onPublishVideo,
   onOpenDirector,
   onUpload,
   onDelete,
@@ -159,6 +162,17 @@ export function NodeActionToolbar({
       : []),
     ...(kind === "video" && hasMedia
       ? [
+          {
+            id: "publish-video",
+            label: "发布视频",
+            icon: (
+              <>
+                <Share2 aria-hidden="true" />
+                <span>发布</span>
+              </>
+            ),
+            onClick: onPublishVideo,
+          },
           {
             id: "capture-frame",
             label: "截取当前帧",

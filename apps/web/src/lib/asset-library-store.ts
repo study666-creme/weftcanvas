@@ -85,6 +85,10 @@ export async function listAssetLibraryCategories() {
   );
 }
 
+export function storeAssetLibraryItem(item: AssetLibraryItem) {
+  return putRecord(ASSET_STORE_NAME, item);
+}
+
 export async function ensureMediaAsset(
   media: CanvasMedia,
   kind: Exclude<AssetLibraryKind, "card" | "prompt">,
@@ -95,7 +99,7 @@ export async function ensureMediaAsset(
   if (existing) {
     if ((existing.media?.size ?? 0) > 0 || media.size <= 0) return existing;
     const repaired = { ...existing, media, updatedAt: Date.now() };
-    await putRecord(ASSET_STORE_NAME, repaired);
+    await storeAssetLibraryItem(repaired);
     return repaired;
   }
   const now = Date.now();
@@ -112,7 +116,7 @@ export async function ensureMediaAsset(
     createdAt: now,
     updatedAt: now,
   };
-  await putRecord(ASSET_STORE_NAME, item);
+  await storeAssetLibraryItem(item);
   return item;
 }
 
@@ -123,7 +127,7 @@ export async function setAssetLibraryItemCategory(itemId: string, categoryId: st
   const item = await getRecord<AssetLibraryItem>(ASSET_STORE_NAME, itemId);
   if (!item) throw new Error("资产不存在");
   const next = { ...item, categoryId, updatedAt: Date.now() };
-  await putRecord(ASSET_STORE_NAME, next);
+  await storeAssetLibraryItem(next);
   return next;
 }
 
@@ -153,7 +157,7 @@ export async function savePromptAssetItem(input: {
     createdAt: now,
     updatedAt: now,
   };
-  await putRecord(ASSET_STORE_NAME, item);
+  await storeAssetLibraryItem(item);
   return item;
 }
 
@@ -170,7 +174,7 @@ export async function updateAssetLibraryItem(
     ...(patch.prompt !== undefined ? { prompt: patch.prompt.trim().slice(0, 4000) } : {}),
     updatedAt: Date.now(),
   };
-  await putRecord(ASSET_STORE_NAME, next);
+  await storeAssetLibraryItem(next);
   return next;
 }
 
@@ -336,6 +340,96 @@ type ScopedTombstoneRecord = {
 };
 
 const scopedKey = (scopeId: string, id: string) => `${scopeId}:${id}`;
+
+export type AssetBatchChange = { prefix?: string; categoryId?: string | null; remove?: boolean };
+export function batchAssetName(prefix: string, index: number, count: number) {
+  const digits = String(index + 1).padStart(Math.max(2, String(count).length), "0");
+  return prefix.trim().slice(0, 63 - digits.length) + " " + digits;
+}
+
+// Apply the visible order in a single transaction. Verify every selected
+// record, version and folder before writing, including the project scope.
+export async function changeAssetBatch(
+  selection: ReadonlyArray<{ id: string; updatedAt: number }>,
+  change: AssetBatchChange,
+  scope?: string,
+) {
+  if (scope !== undefined && !scope) throw Error("请重新打开项目资产");
+  if (!selection.length || new Set(selection.map((item) => item.id)).size !== selection.length)
+    throw Error("请重新选择资产");
+  if (!change.remove && !change.prefix?.trim() && change.categoryId === undefined)
+    throw Error("请填写名称或选择文件夹");
+  const assets = scope ? SCOPED_ASSET_STORE_NAME : ASSET_STORE_NAME;
+  const categories = scope ? SCOPED_CATEGORY_STORE_NAME : CATEGORY_STORE_NAME;
+  const key = (id: string) => (scope ? scopedKey(scope, id) : id);
+  const db = await openDatabase();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(
+      [assets, categories, ...(scope && change.remove ? [SCOPED_TOMBSTONE_STORE_NAME] : [])],
+      "readwrite",
+    );
+    const store = tx.objectStore(assets);
+    let message = "批量编辑失败，未保存更改";
+    const abort = () => {
+      message = "资产或文件夹已变化，请刷新后重新选择";
+      tx.abort();
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(Error(message));
+    const records = selection.map((item) => store.get(key(item.id)));
+    const folder = change.categoryId
+      ? tx.objectStore(categories).get(key(change.categoryId))
+      : null;
+    const apply = () => {
+      if (
+        folder &&
+        (!folder.result ||
+          folder.result.id !== change.categoryId ||
+          (scope && folder.result.scopeId !== scope))
+      )
+        return abort();
+      const rows = records.map(
+        (request) => request.result as (AssetLibraryItem | ScopedAssetRecord) | undefined,
+      );
+      if (
+        rows.some(
+          (item, i) =>
+            !item ||
+            item.id !== selection[i]!.id ||
+            item.updatedAt !== selection[i]!.updatedAt ||
+            (scope && (!("scopeId" in item) || item.scopeId !== scope)),
+        )
+      )
+        return abort();
+      const now = selection.reduce(
+        (latest, item, i) => Math.max(latest, item.updatedAt + 1 + i),
+        Date.now(),
+      );
+      rows.forEach((item, i) => {
+        if (!item) return;
+        if (change.remove) {
+          store.delete(key(item.id));
+          if (scope && item.sourceId)
+            tx.objectStore(SCOPED_TOMBSTONE_STORE_NAME).put({
+              storageId: scopedKey(scope, item.sourceId),
+              scopeId: scope,
+              sourceId: item.sourceId,
+              deletedAt: now,
+            });
+        } else {
+          store.put({
+            ...item,
+            name: change.prefix?.trim() ? batchAssetName(change.prefix, i, rows.length) : item.name,
+            categoryId: change.categoryId === undefined ? item.categoryId : change.categoryId,
+            updatedAt: now - i,
+          });
+        }
+      });
+    };
+    // IndexedDB services requests on this transaction in issue order.
+    (folder ?? records[records.length - 1]!).onsuccess = apply;
+  });
+}
 
 async function readScoped<T extends { scopeId: string }>(storeName: string, scopeId: string) {
   const database = await openDatabase();
@@ -513,6 +607,67 @@ export async function removeProjectAssetCategory(scopeId: string, categoryId: st
 }
 
 /** 画布产物入库：按 sourceId（media.id）去重，重复调用只更新内容。 */
+/** Insert an auto-capture batch without re-reading the entire project library
+ * for every frame. Tombstones and newer manual edits always win, even if
+ * another tab changed them after the initial scan. A null count means retry. */
+export async function insertProjectMediaCaptures(
+  scopeId: string,
+  captures: ReadonlyArray<{
+    media: CanvasMedia;
+    kind: Exclude<ProjectAssetKind, "prompt">;
+    prompt: string;
+    categoryId: string | null;
+  }>,
+  canWrite: () => boolean,
+) {
+  if (!scopeId || !captures.length) return 0;
+  const database = await openDatabase();
+  if (!canWrite()) return null;
+  return new Promise<number | null>((resolve, reject) => {
+    const tx = database.transaction(
+      [SCOPED_ASSET_STORE_NAME, SCOPED_TOMBSTONE_STORE_NAME],
+      "readwrite",
+    );
+    const store = tx.objectStore(SCOPED_ASSET_STORE_NAME);
+    const deleted = tx.objectStore(SCOPED_TOMBSTONE_STORE_NAME);
+    let count: number | null = null;
+    tx.oncomplete = () => resolve(count);
+    tx.onabort = () => reject(tx.error ?? new Error("自动收集失败"));
+    const queries = captures.map(({ media }) => ({
+      existing: store.getKey(scopedKey(scopeId, "passet:" + media.id)),
+      tombstone: deleted.getKey(scopedKey(scopeId, media.id)),
+    }));
+    // IDB services requests in order. Check again immediately before the
+    // synchronous writes: panning may have begun while reads were in flight.
+    queries[queries.length - 1]!.tombstone.onsuccess = () => {
+      if (!canWrite()) return;
+      count = 0;
+      const now = Date.now();
+      for (const [index, { media, kind, prompt, categoryId }] of captures.entries()) {
+        const { existing, tombstone } = queries[index]!;
+        if (existing.result !== undefined || tombstone.result !== undefined) continue;
+        const id = "passet:" + media.id;
+        const item: ScopedAssetRecord = {
+          id,
+          scopeId,
+          storageId: scopedKey(scopeId, id),
+          kind,
+          media,
+          categoryId,
+          name: prompt.trim().slice(0, 64) || media.name.slice(0, 64) || "未命名资产",
+          prompt: prompt.trim().slice(0, 4000),
+          source: "canvas",
+          sourceId: media.id,
+          createdAt: now + index,
+          updatedAt: now + index,
+        };
+        store.put(item);
+        count++;
+      }
+    };
+  });
+}
+
 export async function saveProjectAssetFromMedia(
   scopeId: string,
   input: {

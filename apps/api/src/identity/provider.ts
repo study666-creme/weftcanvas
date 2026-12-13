@@ -37,5 +37,7 @@ export interface IdentityProvider {
   register(value: unknown): Promise<IdentityRegistrationResult>;
   login(value: unknown): Promise<IssuedIdentitySession>;
   authenticate(token: string | undefined): Promise<ResolvedIdentitySession | null>;
+  /** Optional account service with a separate verified public profile. */
+  publicationName?(ownerId: string, token: string | undefined): Promise<string | null>;
   logout(token: string | undefined): Promise<void>;
 }

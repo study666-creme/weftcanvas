@@ -22,6 +22,7 @@ type CanvasRouteProps = {
   booting: boolean;
   workspaceReady: boolean;
   onToggleTheme: () => void;
+  onReturnHome?: () => void;
   onWorkspaceReady: () => void;
   onBootFinished: () => void;
 };
@@ -33,6 +34,7 @@ export function CanvasRoute({
   booting,
   workspaceReady,
   onToggleTheme,
+  onReturnHome,
   onWorkspaceReady,
   onBootFinished,
 }: CanvasRouteProps) {
@@ -103,6 +105,7 @@ export function CanvasRoute({
         onToggleTheme={onToggleTheme}
         booting={booting}
         onReady={onWorkspaceReady}
+        onReturnHome={onReturnHome}
       />
       {booting ? (
         <CanvasEntryLoader

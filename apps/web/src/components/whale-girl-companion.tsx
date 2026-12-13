@@ -20,24 +20,48 @@ export type WhaleLine = { text: string; id: number; tone?: WhaleTone };
  * full = 打开 Agent 抽屉、趴在面板上、或她正在做动作时，全身跳出来。
  */
 export type WhaleMode = "head" | "full";
-/** 姿态：三视图的三个方向 + 惊慌（拖拽时用，闭眼张嘴喊）。 */
-export type WhalePose = "front" | "side" | "back" | "shock";
+export type WhalePose = "front" | "side" | "shock";
 
-/** 三视图素材：head 是正面头，body 是正面全身，side / back 是侧背的全身与头部切片。 */
-const SPRITE_DIR = "/agent/whale-girl";
-const POSES: readonly WhalePose[] = ["front", "side", "back", "shock"];
-const HEAD_BY_POSE: Record<WhalePose, string> = {
-  front: `${SPRITE_DIR}/head.png`,
-  side: `${SPRITE_DIR}/head_side.png`,
-  back: `${SPRITE_DIR}/head_back.png`,
-  shock: `${SPRITE_DIR}/head_shock.png`,
+// poses-ink.webp：每格都是同一正交机位烘焙的完整角色。前三对行是头像、全身、
+// 托腮，各自从向左 14° 到向右 14°。col=null 表示跟随视线；下一行同列为闭眼帧。
+// 末两行是固定表情，只有第一列（抽屉探头）有对应闭眼帧。
+type WhaleFrame = {
+  face:
+    "idle" | "observe" | "side" | "feed" | "celebrate" | "concerned" | "shock" | "working" | "nap";
+  row: number;
+  col: number | null;
+  blink: boolean;
 };
-const BODY_BY_POSE: Record<WhalePose, string> = {
-  front: `${SPRITE_DIR}/body.png`,
-  side: `${SPRITE_DIR}/side.png`,
-  back: `${SPRITE_DIR}/back.png`,
-  shock: `${SPRITE_DIR}/body_shock.png`,
-};
+
+export function resolveWhaleFrame({
+  mode,
+  pose,
+  activity,
+  reaction,
+  feeding,
+  napping,
+  perched,
+}: {
+  mode: WhaleMode;
+  pose: WhalePose;
+  activity: WhaleActivity;
+  reaction: WhaleReaction;
+  feeding: boolean;
+  napping: boolean;
+  perched: boolean;
+}): WhaleFrame {
+  if (pose === "shock") return { face: "shock", row: 6, col: 4, blink: false };
+  if (feeding) return { face: "feed", row: 6, col: 1, blink: false };
+  if (reaction === "concerned" || activity === "error")
+    return { face: "concerned", row: 6, col: 3, blink: false };
+  if (reaction === "celebrate") return { face: "celebrate", row: 6, col: 2, blink: false };
+  if (activity === "working") return { face: "working", row: 7, col: 1, blink: false };
+  if (napping && activity === "idle" && reaction === "idle")
+    return { face: "nap", row: 7, col: mode === "head" ? 3 : 2, blink: false };
+  if (pose === "side") return { face: "side", row: perched ? 4 : 6, col: 0, blink: true };
+  if (perched) return { face: "observe", row: 4, col: null, blink: true };
+  return { face: "idle", row: mode === "head" ? 0 : 2, col: null, blink: true };
+}
 
 /**
  * 台词库。DeepSeek 娘（大肥鱼 / 鲸鱼娘）在网络二创里最稳定的三个性格标签是
@@ -93,14 +117,6 @@ const pick = (pool: readonly string[], avoid?: string): string => {
   return pool[index] ?? fallback;
 };
 
-const prefersReducedMotion = () => {
-  try {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-};
-
 /**
  * 身上要不要长出来。
  *
@@ -143,6 +159,9 @@ export const WhaleGirlCompanion = memo(function WhaleGirlCompanion({
   activity,
   mode,
   pose,
+  perched,
+  feeding,
+  reducedMotion,
   quiet,
   forcedLine,
   onFeed,
@@ -151,6 +170,9 @@ export const WhaleGirlCompanion = memo(function WhaleGirlCompanion({
   activity: WhaleActivity;
   mode: WhaleMode;
   pose: WhalePose;
+  perched: boolean;
+  feeding: boolean;
+  reducedMotion: boolean;
   /** 用户正在专心创作（刚改过画布）时为 true——她把碎碎念咽回去，不打扰。 */
   quiet: boolean;
   forcedLine: WhaleLine | null;
@@ -160,7 +182,6 @@ export const WhaleGirlCompanion = memo(function WhaleGirlCompanion({
   const [fed, setFed] = useState(0);
   const lastLineRef = useRef<string | undefined>(undefined);
   const hideTimerRef = useRef(0);
-  const reducedMotionRef = useRef(false);
   /** 空闲太久会打盹（活人感）：任何互动都会把她叫醒。 */
   const [napping, setNapping] = useState(false);
   const napTimerRef = useRef(0);
@@ -168,8 +189,10 @@ export const WhaleGirlCompanion = memo(function WhaleGirlCompanion({
   const wake = useCallback(() => {
     setNapping(false);
     window.clearTimeout(napTimerRef.current);
-    napTimerRef.current = window.setTimeout(() => setNapping(true), 45_000);
-  }, []);
+    if (!reducedMotion && reaction === "idle" && activity === "idle") {
+      napTimerRef.current = window.setTimeout(() => setNapping(true), 45_000);
+    }
+  }, [reducedMotion, reaction, activity]);
 
   const say = useCallback((text: string, tone: WhaleTone = "chatter", hold = 2600) => {
     lastLineRef.current = text;
@@ -178,28 +201,16 @@ export const WhaleGirlCompanion = memo(function WhaleGirlCompanion({
     hideTimerRef.current = window.setTimeout(() => setLine(null), hold);
   }, []);
 
-  useEffect(() => {
-    reducedMotionRef.current = prefersReducedMotion();
-    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    if (!query) return;
-    const update = () => {
-      reducedMotionRef.current = query.matches;
-    };
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-
   /**
    * 反应驱动的台词。**只在真实事件时开口**：新增 / 删除节点（庆祝 / 炸毛）
    * 和 agent 出错。选节点（curious）、agent 在跑（thinking）、抽屉打开
    * （listening）都刻意不发声——用户点一下画布她就说话是最重的一种打扰。
    */
   useEffect(() => {
-    wake();
     if (reaction === "celebrate") say(pick(LINES.celebrate, lastLineRef.current), "happy", 2_800);
     else if (reaction === "concerned")
       say(pick(LINES.concerned, lastLineRef.current), "worry", 3_200);
-  }, [reaction, say, wake]);
+  }, [reaction, say]);
 
   // 外部（点击 / 拖拽 / 趴面板）递进来的台词。
   useEffect(() => {
@@ -213,7 +224,7 @@ export const WhaleGirlCompanion = memo(function WhaleGirlCompanion({
    * 间隔 2.5~5 分钟；用户刚改过画布（quiet）时完全不响。
    */
   useEffect(() => {
-    if (quiet || reaction !== "idle" || activity !== "idle" || reducedMotionRef.current) return;
+    if (quiet || reaction !== "idle" || activity !== "idle" || reducedMotion) return;
     let timer = 0;
     const schedule = () => {
       timer = window.setTimeout(
@@ -226,7 +237,7 @@ export const WhaleGirlCompanion = memo(function WhaleGirlCompanion({
     };
     schedule();
     return () => window.clearTimeout(timer);
-  }, [quiet, reaction, activity, say]);
+  }, [quiet, reaction, activity, reducedMotion, say]);
 
   useEffect(() => {
     wake();
@@ -258,98 +269,96 @@ export const WhaleGirlCompanion = memo(function WhaleGirlCompanion({
 
   // 拖拽 / 趴面板的台词由父组件通过 forcedLine 递进来，这里只负责打盹的嘟囔。
   useEffect(() => {
-    if (!napping || reducedMotionRef.current) return;
+    if (!napping || reducedMotion) return;
     say(pick(LINES.nap, lastLineRef.current), "chatter", 3_400);
-  }, [napping, say]);
+  }, [napping, reducedMotion, say]);
 
-  /**
-   * 视线跟随：鼠标在附近时她会朝你极小幅度地偏一下（±0.9deg）。
-   * 幅度刻意压得很小——之前 ±2.4deg 跟着鼠标甩，被反馈说「脑袋僵硬地晃」。
-   * 选中节点时让位给节点注视（下面的 effect），两个输入源不能抢同一个头。
-   * 性能上：不走 React state（指针每秒几十次，重渲染不可接受），只写 CSS 变量；
-   * 矩形缓存 600ms；数值变化小于 0.05deg 不写 DOM。
-   */
+  const frame = resolveWhaleFrame({ mode, pose, activity, reaction, feeding, napping, perched });
+  const offsetX =
+    frame.col === null ? "calc(-40% - var(--whale-turn, 0) * 20%)" : `${-20 * frame.col}%`;
   const rootRef = useRef<HTMLSpanElement | null>(null);
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    let frame = 0;
-    let cached: { left: number; top: number; width: number; height: number } | null = null;
-    let cachedAt = 0;
-    let last = 0;
-    const onMove = (event: PointerEvent) => {
-      if (frame) return;
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        const now = performance.now();
-        if (!cached || now - cachedAt > 600) {
-          const rect = root.getBoundingClientRect();
-          cached = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-          cachedAt = now;
-        }
-        const dx = event.clientX - (cached.left + cached.width / 2);
-        const dy = event.clientY - cached.top;
-        const near = Math.abs(dx) < 340 && dy > -280 && dy < cached.height + 280;
-        // 好奇（选中了节点）时视线归节点管：鼠标跟随让位，不然两个输入源打架。
-        if (root.dataset.whaleReaction === "curious") return;
-        const next = near ? Math.max(-0.9, Math.min(0.9, (dx / 300) * 0.9)) : 0;
-        if (Math.abs(next - last) < 0.05) return;
-        last = next;
-        root.style.setProperty("--whale-look", `${next.toFixed(2)}deg`);
-      });
-    };
-    window.addEventListener("pointermove", onMove, { passive: true });
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      if (frame) window.cancelAnimationFrame(frame);
-    };
-  }, []);
 
-  /**
-   * 节点注视：选中节点（curious）时，她的**头转向节点方向并保持**，节点被拖走
-   * 时每 0.9s 跟一次。这是「注意到你在看什么」——之前只有一个不认方向的 -3.4°
-   * 固定歪头，用户直接说「完全没有正确看向节点」。
-   *
-   * 幅度：头最多 ±4°（再大从正面看就是「头歪过去了」，用户原话「脸都裂开了」
-   * 有一半是这个），加一整只 1.5px 的**刚性**平移（连同原画一起挪，无任何
-   * 错位）。刻意不做眼球平移：眼窗是原画上开的口子，在窗口里平移原画会让
-   * 边界上的睫毛/发丝错位 2 显示像素，脸就裂了——那版已经删掉。
-   * 都不走 React state，只写 CSS 变量；量测频率 1Hz 以内。
-   */
+  // 只在跨过档位时写 CSS 变量。快速扫过也逐格转头；从不在相邻帧间滑动、插值或拉伸。
   useEffect(() => {
     const root = rootRef.current;
-    if (!root) return;
-    if (reaction !== "curious" || reducedMotionRef.current) {
-      root.style.removeProperty("--whale-gaze");
-      root.style.removeProperty("--whale-look");
-      return;
-    }
-    let frame = 0;
-    const look = () => {
-      frame = 0;
+    if (!root || reducedMotion || frame.col !== null) return;
+    let turn = 0;
+    let target = 0;
+    let stepTimer = 0;
+    let raf = 0;
+    let interval = 0;
+    let cached: DOMRect | undefined;
+    let cachedAt = 0;
+    const step = () => {
+      stepTimer = 0;
+      if (turn === target) return;
+      turn += Math.sign(target - turn);
+      root.style.setProperty("--whale-turn", String(turn));
+      if (turn !== target) stepTimer = window.setTimeout(step, 75);
+    };
+    const aim = (next: number) => {
+      if (target === next) return;
+      target = next;
+      if (!stepTimer) step();
+    };
+    const reset = () => {
+      window.cancelAnimationFrame(raf);
+      raf = 0;
+      cached = undefined;
+      aim(0);
+    };
+    const lookAtNode = () => {
+      if (document.hidden) return;
       const node = document.querySelector(
         ".react-flow__node.selected, .react-flow__node-weftcanvas.selected",
       );
-      if (!node) return;
+      if (!node) return aim(0);
       const rect = node.getBoundingClientRect();
       const mine = root.getBoundingClientRect();
       const dx = rect.left + rect.width / 2 - (mine.left + mine.width / 2);
-      const turn = dx === 0 ? 0 : Math.sign(dx) * Math.max(1.5, Math.min(4, Math.abs(dx) / 60));
-      root.style.setProperty("--whale-look", `${turn.toFixed(2)}deg`);
-      root.style.setProperty(
-        "--whale-gaze",
-        `${Math.max(-1.5, Math.min(1.5, dx / 400)).toFixed(2)}px`,
-      );
+      aim(Math.abs(dx) < 16 ? 0 : Math.sign(dx) * (Math.abs(dx) < 120 ? 1 : 2));
     };
-    look();
-    const timer = window.setInterval(() => {
-      if (!frame) frame = window.requestAnimationFrame(look);
-    }, 900);
+    let x = 0;
+    let y = 0;
+    const lookAtPointer = () => {
+      raf = 0;
+      const now = performance.now();
+      if (!cached || now - cachedAt > 600) {
+        cached = root.getBoundingClientRect();
+        cachedAt = now;
+      }
+      const dx = x - (cached.left + cached.width / 2);
+      const distance = Math.abs(dx);
+      if (distance > 340 || y < cached.top - 280 || y > cached.bottom + 280) return aim(0);
+      // 回程留一点余量，鼠标停在边界时不反复跳帧。
+      const near = target ? 35 : 50;
+      const far = Math.abs(target) === 2 ? 165 : 185;
+      aim(distance < near ? 0 : Math.sign(dx) * (distance < far ? 1 : 2));
+    };
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      x = event.clientX;
+      y = event.clientY;
+      if (!raf) raf = window.requestAnimationFrame(lookAtPointer);
+    };
+    if (reaction === "curious") {
+      lookAtNode();
+      interval = window.setInterval(lookAtNode, 900);
+    } else {
+      window.addEventListener("pointermove", onMove, { passive: true });
+      document.addEventListener("pointerleave", reset);
+    }
+    window.addEventListener("blur", reset);
     return () => {
-      window.clearInterval(timer);
-      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerleave", reset);
+      window.removeEventListener("blur", reset);
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(stepTimer);
+      window.clearInterval(interval);
+      root.style.removeProperty("--whale-turn");
     };
-  }, [reaction]);
+  }, [frame.col, reaction, reducedMotion, mode]);
 
   return (
     <span
@@ -359,62 +368,27 @@ export const WhaleGirlCompanion = memo(function WhaleGirlCompanion({
       data-whale-pose={pose}
       data-whale-reaction={reaction}
       data-whale-activity={activity}
-      data-whale-fed={fed % 2 === 0 ? "even" : "odd"}
-      data-whale-napping={napping ? "true" : undefined}
+      data-whale-fed={feeding || undefined}
+      data-whale-napping={frame.face === "nap" || undefined}
       onContextMenu={handleFeed}
       onPointerEnter={handleHover}
       aria-hidden="true"
     >
       <span className="wc-whale-aura" />
-      {/*
-        一比一素材：三视图的正面 / 侧面 / 背面，各有全身与头部两种裁切。
-        脑袋档位按姿态在 head / head_side / head_back 之间切——
-        选中节点时她侧头看，agent 思考时她转身背对，都是原画切片不是手绘。
-        三张都常驻 DOM，切姿态不闪。
-        .wc-agent-companion-eyes 挂在眼神闪光上，沿用 styles.css 的
-        prefers-reduced-motion 兜底与 e2e 的动画断言。
-      */}
       <span className="wc-whale-figure">
-        {POSES.map((candidate) => (
+        <span
+          className="wc-whale-model"
+          data-face={frame.face}
+          data-blink={frame.blink && !reducedMotion}
+        >
           <img
-            key={`head-${candidate}`}
-            className="wc-whale-sprite"
-            data-whale-part="head"
-            data-whale-body-pose={candidate}
-            src={HEAD_BY_POSE[candidate]}
+            className="wc-whale-atlas"
+            src="/agent/whale-girl/poses-ink.webp"
             alt=""
             draggable={false}
+            style={{ transform: `translate(${offsetX}, ${-12.5 * frame.row}%)` }}
           />
-        ))}
-        {/*
-          眨眼：**左右眼各一个小窗口**，窗口里盖一张预渲染的闭眼贴片
-          （eye-closed-left/right.png：肤色沿脸部轮廓补进去、睫毛按原画线色画成
-          下弯的弧）。贴片与窗口内的原画逐像素对齐，所以不会裂。
-          ⚠️ 眼睛的「左右看」曾经靠在窗口里平移整张原画实现，已删——平移会让
-          窗口边界上所有跨线的笔画（睫毛/腮红/发丝）错位 2 个显示像素（≈原画
-          7px），脸沿着眼窗的矩形裂开；选中节点时错位被长期定格，用户直接看到
-          「脸裂开了」。眼球要再动，只能走眨眼同款技术：预渲染虹膜位移的整帧贴片。
-          必须左右分开：合成一个横跨两眼的大窗口时，覆盖会落在鼻梁上（评审实测）。
-        */}
-        {(["left", "right"] as const).map((side) => (
-          <span
-            key={side}
-            className="wc-whale-eyes"
-            data-whale-eyes-side={side}
-            aria-hidden="true"
-          />
-        ))}
-        {POSES.map((candidate) => (
-          <img
-            key={`body-${candidate}`}
-            className="wc-whale-sprite"
-            data-whale-part="body"
-            data-whale-body-pose={candidate}
-            src={BODY_BY_POSE[candidate]}
-            alt=""
-            draggable={false}
-          />
-        ))}
+        </span>
       </span>
       <span className="wc-agent-companion-eyes wc-whale-glint" />
       <span className="wc-whale-fx">

@@ -90,6 +90,9 @@ test("画布可上传音频，且「只保存本地」时不上传云端", async
   const network: NetworkState = { unmocked: [], external: [] };
   await installNetworkGuard(page, network);
   await mockAuthenticatedBackgroundApis(page);
+  await page.route("**/api/v1/site-changes", (route) =>
+    route.fulfill({ json: { ok: true, data: { entries: [] } } }),
+  );
 
   await page.route("**/api/v1/auth/session", (route) =>
     route.fulfill({ json: { ok: true, data: session } }),

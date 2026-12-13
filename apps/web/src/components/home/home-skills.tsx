@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 
 import type { CuratedSkill } from "../../lib/curated-skills";
 import { useAgentStore } from "../../state/agent-store";
+import { useIdentityStore } from "../../state/identity-store";
 
 /**
  * 技能管理：与画布 Agent 输入区的「技能」键读同一份清单（apps/api 的
@@ -16,6 +17,8 @@ import { useAgentStore } from "../../state/agent-store";
  * 下一轮要用的；真正随对话注入仍在 Agent 抽屉里生效。
  */
 export function HomeSkillsSection() {
+  const userId = useIdentityStore((state) => state.session?.user.id);
+  const openAccount = useIdentityStore((state) => state.openDialog);
   const skills = useAgentStore((state) => state.skills);
   const skillsStatus = useAgentStore((state) => state.skillsStatus);
   const skillsError = useAgentStore((state) => state.skillsError);
@@ -30,10 +33,10 @@ export function HomeSkillsSection() {
   const [removeError, setRemoveError] = useState<string | null>(null);
 
   useEffect(() => {
-    void loadSkills();
-  }, [loadSkills]);
+    if (userId) void loadSkills();
+  }, [loadSkills, userId]);
 
-  const rows = skills ?? [];
+  const rows = userId && skills ? skills : [];
   const loading = skillsStatus === "loading" && skills === null;
   const enabledCount = selectedSkillIds.length;
   const full = enabledCount >= agentSkillLimits.enabledPerRun;
@@ -61,6 +64,10 @@ export function HomeSkillsSection() {
   const libraryNames = useMemo(() => new Set(rows.map((skill) => skill.name)), [rows]);
 
   const addCuratedSkill = async (skill: CuratedSkill) => {
+    if (!userId) {
+      openAccount("login");
+      return;
+    }
     if (addingId) return;
     setAddingId(skill.id);
     setCuratedError(null);
@@ -81,15 +88,15 @@ export function HomeSkillsSection() {
         <div>
           <h1 id="wc-home-skills-title">技能</h1>
           <p>
-            一份 SKILL.md 就是一套可复用的工作说明
-            {rows.length ? ` · 共 ${rows.length} 个` : ""}；在画布 Agent 里启用后随这一轮对话注入。
+            让画布助手按你的方式完成分镜、配色和提示词等任务
+            {rows.length ? ` · 共 ${rows.length} 个` : ""}
           </p>
         </div>
         <div className="wc-home-page-actions">
           <button
             type="button"
             className="wc-home-button is-primary"
-            onClick={() => setImportOpen(true)}
+            onClick={() => (userId ? setImportOpen(true) : openAccount("login"))}
           >
             <FileUp aria-hidden="true" />
             <span>导入技能</span>
@@ -97,7 +104,15 @@ export function HomeSkillsSection() {
         </div>
       </header>
 
-      {loading ? (
+      {!userId ? (
+        <div className="wc-home-skill-guest">
+          <Wand2 aria-hidden="true" />
+          <span>登录后可以保存或导入技能，在画布助手中按需启用。</span>
+          <button type="button" className="wc-home-button" onClick={() => openAccount("login")}>
+            登录账号
+          </button>
+        </div>
+      ) : loading ? (
         <div className="wc-home-hint is-loading" role="status">
           <LoaderCircle className="is-spinning" aria-hidden="true" /> 正在加载技能
         </div>
@@ -216,7 +231,7 @@ export function HomeSkillsSection() {
           <header className="wc-home-curated-head">
             <div>
               <h2 id="wc-home-curated-title">精选技能</h2>
-              <p>开源 MIT、单文件无脚本；添加后存进你的技能库，仍需勾选才随对话生效。</p>
+              <p>添加到技能库后，勾选即可在下一轮对话中使用。</p>
             </div>
             <span className="wc-home-curated-count">{curated.length}</span>
           </header>
@@ -271,7 +286,7 @@ export function HomeSkillsSection() {
         </section>
       ) : null}
 
-      {importOpen ? <HomeSkillImportDialog onClose={() => setImportOpen(false)} /> : null}
+      {userId && importOpen ? <HomeSkillImportDialog onClose={() => setImportOpen(false)} /> : null}
     </section>
   );
 }

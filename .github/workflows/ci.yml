@@ -71,6 +71,8 @@ jobs:
           e2e/project-persistence.spec.ts
           e2e/project-backup.spec.ts
           e2e/plugin-split-list.spec.ts
+          e2e/studio-continuity.spec.ts
+          e2e/local-examples.spec.ts
       - name: Browser diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

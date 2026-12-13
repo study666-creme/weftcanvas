@@ -78,3 +78,34 @@ describe("Weftcanvas edge paths", () => {
     expect(reverse.path).toMatch(/0,40$/);
   });
 });
+
+describe("orbit and gravity paths", () => {
+  it("draws paired tangent bends or a clean rail at zero rise", () => {
+    const offset = { ...horizontalConnection, targetY: 190 };
+    expect(getWeftcanvasEdgePath(offset, "orbit")).toEqual({
+      path: "M0,40 H168 Q200,40 200,72 V158 Q200,190 232,190 H400",
+      focusX: 200,
+      focusY: 115,
+    });
+    expect(getWeftcanvasEdgePath(horizontalConnection, "orbit").path).toBe("M0,40 L400,40");
+    expect(getWeftcanvasEdgePath(offset, "gravity").path).not.toBe(
+      getWeftcanvasEdgePath(offset, "taut").path,
+    );
+  });
+
+  it("shrinks the bends on short links and routes a return around the ports", () => {
+    const short = getWeftcanvasEdgePath(
+      { ...horizontalConnection, targetX: 10, targetY: 10 },
+      "orbit",
+    );
+    expect(short.path.match(/Q/g)).toHaveLength(2);
+    expect(short.path).not.toMatch(/NaN|H-/);
+    const reversed = getWeftcanvasEdgePath(
+      { ...horizontalConnection, targetX: -50, targetY: 80 },
+      "orbit",
+    );
+    expect(reversed.path).not.toMatch(/NaN|undefined/);
+    expect(reversed.path).toContain("Q");
+    expect(Number.isFinite(reversed.focusX)).toBe(true);
+  });
+});

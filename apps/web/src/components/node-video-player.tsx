@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { videoLoadDeadlineReached } from "../lib/node-video-load";
+import { readStoredThumbBlob, rememberVideoFrame } from "../lib/local-media-thumb";
 import { captureFrameFromVideoElement } from "../lib/video-frame";
 import { NodeLoadingState } from "./node-loading-state";
 
@@ -19,6 +20,10 @@ export type NodeVideoPlayerHandle = {
 };
 
 type NodeVideoPlayerProps = {
+  mediaId?: string;
+  // Public, revocable frame. Never persist it in the viewer’s private thumbnail store.
+  posterUrl?: string;
+  durationMs?: number | null;
   url: string;
   name: string;
   onDimensions?: (width: number, height: number) => void;
@@ -43,8 +48,32 @@ type NodeVideoPlayerProps = {
 // displays; only a media source that never produces a usable event fails.
 const LOAD_WATCH_INTERVAL_MS = 250;
 
+// Public posters use a live permission check. Only retry a transient fetch
+// twice and keep the video controls available even if the frame was withdrawn.
+function PublishedFrame({ url }: { url: string }) {
+  const [attempt, retry] = useState(0);
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  if (attempt > 2) return null;
+  return (
+    <img
+      className="wc-cached-frame"
+      alt=""
+      draggable={false}
+      src={attempt ? url + (url.includes("?") ? "&" : "?") + "retry=" + attempt : url}
+      onError={() => {
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => retry((v) => v + 1), (attempt + 1) * 360);
+      }}
+    />
+  );
+}
+
 export const NodeVideoPlayer = forwardRef<NodeVideoPlayerHandle, NodeVideoPlayerProps>(
-  function NodeVideoPlayer({ url, name, onDimensions, onDurationMs, lazy = false }, ref) {
+  function NodeVideoPlayer(
+    { url, name, mediaId, posterUrl, durationMs, onDimensions, onDurationMs, lazy = false },
+    ref,
+  ) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const rangeRef = useRef<HTMLInputElement>(null);
     const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
@@ -52,6 +81,24 @@ export const NodeVideoPlayer = forwardRef<NodeVideoPlayerHandle, NodeVideoPlayer
     const [duration, setDuration] = useState(0);
     const urlChangedAtRef = useRef(0);
     const [metadataAt, setMetadataAt] = useState<number | null>(null);
+    const [cover, setCover] = useState<{ id: string; url: string } | null>(null);
+    const poster = posterUrl ?? (mediaId && cover?.id === mediaId ? cover.url : undefined);
+    const lengthSeconds = Math.max(0, Math.round(duration || (durationMs ?? 0) / 1000));
+    useEffect(() => {
+      if (!mediaId || !lazy || phase !== "loading") return;
+      let alive = true;
+      let objectUrl: string | undefined;
+      void readStoredThumbBlob(mediaId + "@1").then((blob) => {
+        if (!alive || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setCover({ id: mediaId, url: objectUrl });
+      });
+      return () => {
+        alive = false;
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        setCover(null);
+      };
+    }, [mediaId, lazy, phase]);
 
     const ensureLoaded = useCallback(() => {
       const video = videoRef.current;
@@ -148,8 +195,10 @@ export const NodeVideoPlayer = forwardRef<NodeVideoPlayerHandle, NodeVideoPlayer
       const video = videoRef.current;
       if (!video) return;
       if (lazy) ensureLoaded();
-      if (phase !== "ready") return;
-      if (video.paused) void video.play().catch(() => setPhase("error"));
+      if (video.paused)
+        void video.play().catch((error) => {
+          if (error?.name !== "AbortError" && videoRef.current === video) setPhase("error");
+        });
       else video.pause();
     };
 
@@ -198,7 +247,8 @@ export const NodeVideoPlayer = forwardRef<NodeVideoPlayerHandle, NodeVideoPlayer
           }}
           onDurationChange={syncTimeline}
           onTimeUpdate={syncTimeline}
-          onLoadedData={() => {
+          onLoadedData={(event) => {
+            if (mediaId) void rememberVideoFrame(mediaId, event.currentTarget);
             setPhase("ready");
             setPaused(videoRef.current?.paused ?? true);
             syncTimeline();
@@ -212,12 +262,26 @@ export const NodeVideoPlayer = forwardRef<NodeVideoPlayerHandle, NodeVideoPlayer
           onError={() => setPhase("error")}
         />
 
+        {lazy &&
+          phase === "loading" &&
+          poster &&
+          (posterUrl ? (
+            <PublishedFrame key={posterUrl} url={posterUrl} />
+          ) : (
+            <img className="wc-cached-frame" src={poster} alt="" draggable={false} />
+          ))}
+        {paused && lengthSeconds > 0 && phase !== "error" && (
+          <span className="wc-video-duration">
+            {Math.floor(lengthSeconds / 60)}:{String(lengthSeconds % 60).padStart(2, "0")}
+          </span>
+        )}
         {lazy && phase === "loading" ? (
           <button
             type="button"
             className="wc-video-poster wc-video-poster--lazy nodrag nowheel"
             aria-label={`加载并播放 ${name || "节点视频"}`}
             title="点击加载并播放"
+            onPointerDown={stopCanvasGesture}
             onClick={(event) => {
               event.stopPropagation();
               togglePlayback();

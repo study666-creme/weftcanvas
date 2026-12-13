@@ -123,18 +123,23 @@ export function useHomeLibrary(identityUserId: string | null) {
   }, [projects]);
 
   // 工作台历史只在已登录时存在（按账号分区落在本机）。
-  useEffect(() => {
+  const refreshWorkbench = useCallback(() => {
     if (!identityUserId) {
       setWorkbenchWorks([]);
-      return;
+      return () => undefined;
     }
     let active = true;
     void import("../../lib/direct-generation-history").then((module) => {
       if (!active) return;
       const history = module.readDirectGenerationHistory(identityUserId);
       const hidden = module.readDirectGenerationHiddenArtifacts(identityUserId);
+      const deleted = module.readDirectGenerationDeletedMedia(identityUserId);
       setWorkbenchWorks(
-        worksFromWorkbenchJobs([...history.image, ...history.video, ...history.audio], hidden),
+        worksFromWorkbenchJobs(
+          [...history.image, ...history.video, ...history.audio],
+          hidden,
+          deleted,
+        ),
       );
     });
     return () => {
@@ -142,11 +147,32 @@ export function useHomeLibrary(identityUserId: string | null) {
     };
   }, [identityUserId]);
 
+  useEffect(() => refreshWorkbench(), [refreshWorkbench]);
+
   const refreshAssets = useCallback(() => {
     let active = true;
-    void import("../../lib/asset-library-store")
-      .then((module) => module.listAssetLibraryItems())
-      .then((items) => {
+    void Promise.all([
+      import("../../lib/asset-library-store"),
+      identityUserId ? import("../../lib/direct-generation-history") : Promise.resolve(null),
+    ])
+      .then(async ([module, history]) => {
+        let items = await module.listAssetLibraryItems();
+        // 已删除的生成媒体不能借着「重新入库」留在资产库里：墓碑在本机持久化，
+        // 这里顺手把旧版本留下的复活记录清掉，计数和网格都不再回弹。
+        const deleted =
+          history && identityUserId
+            ? history.readDirectGenerationDeletedMedia(identityUserId)
+            : null;
+        if (deleted?.size && identityUserId) {
+          // 墓碑命中的生成资产：连记录带字节一起清掉，否则「已删除」只是看不见、
+          // 侧栏的本地存储还停在旧数字上。释放前会复查画布与资产库引用。
+          const deletion = await import("../../lib/work-deletion");
+          await deletion.purgeDeletedMediaCopies(identityUserId).catch(() => undefined);
+          items = await module.listAssetLibraryItems();
+          items = items.filter(
+            (item) => !(item.source === "canvas" && item.media && deleted.has(item.media.id)),
+          );
+        }
         if (!active) return;
         setAssets(items);
         setAssetsError(false);
@@ -159,23 +185,35 @@ export function useHomeLibrary(identityUserId: string | null) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [identityUserId]);
 
   useEffect(() => refreshAssets(), [refreshAssets]);
 
-  useEffect(() => {
-    let active = true;
+  const refreshStorage = useCallback(() => {
     void navigator.storage
       ?.estimate?.()
       .then((estimate) => {
-        if (!active || !estimate.quota) return;
+        if (!estimate.quota) return;
         setStorage({ usage: estimate.usage ?? 0, quota: estimate.quota });
       })
       .catch(() => undefined);
-    return () => {
-      active = false;
-    };
   }, []);
+
+  useEffect(() => {
+    refreshStorage();
+  }, [refreshStorage]);
+
+  /**
+   * 删除作品/资产之后统一刷新：资产库、工作台历史、存储用量都要重新读一次，
+   * 否则侧栏的「本地存储」会停在被删之前的数字，用户以为没删掉。
+   */
+  const refreshAfterDeletion = useCallback(() => {
+    refreshAssets();
+    refreshWorkbench();
+    refreshStorage();
+    // 配额统计是估算值，IndexedDB 删完可能晚一拍才回落；补读一次，别让侧栏停在旧数字。
+    window.setTimeout(refreshStorage, 1_000);
+  }, [refreshAssets, refreshStorage, refreshWorkbench]);
 
   // 其他标签页改了项目库（新建/重命名/删除）时同步刷新。
   useEffect(() => {
@@ -208,6 +246,9 @@ export function useHomeLibrary(identityUserId: string | null) {
     storage,
     refreshProjects,
     refreshAssets,
+    refreshWorkbench,
+    refreshStorage,
+    refreshAfterDeletion,
   };
 }
 

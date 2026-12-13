@@ -35,11 +35,15 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
 import { useBoundedImage } from "../hooks/use-bounded-image";
+import { useGenerationStall } from "../hooks/use-generation-stall";
+import { useInViewport } from "../hooks/use-in-viewport";
+import { useJobElapsed } from "../hooks/use-job-elapsed";
 import { useMediaUrl, useMediaThumbUrl } from "../hooks/use-media-url";
+import { useResultReadElapsed } from "../hooks/use-result-read-elapsed";
 import {
   CanvasApiError,
   createGenerationQuote,
@@ -60,6 +64,7 @@ import {
   DIRECT_GENERATION_PROJECT_ID,
   directGenerationArtifactKey,
   mergeDirectGenerationJobs,
+  readDirectGenerationDeletedMedia,
   readDirectGenerationHiddenArtifacts,
   readDirectGenerationHistory,
   writeDirectGenerationHiddenArtifacts,
@@ -82,9 +87,11 @@ import {
 } from "../lib/generation-config";
 import { validateImageBlob, validateMediaBlob } from "../lib/media-validation";
 import { inferMaterialKind } from "../lib/media-kind";
-import { cacheServerMedia } from "../lib/media-store";
+import { cacheServerMedia, queueServerMediaCache } from "../lib/media-store";
 import { requestConfirmation } from "../lib/confirmation";
+import { deleteGeneratedArtifactCopy } from "../lib/work-deletion";
 import { planMaterialBatch } from "../lib/direct-generation-materials";
+import { formatElapsedWait, resultReadLabel, resultReadStage } from "../lib/result-read-state";
 import { directMaterialControls, directMaterialMaximum } from "../lib/direct-material-controls";
 import {
   directMentionCandidates,
@@ -241,11 +248,6 @@ function writeResultLayout(value: ResultLayout) {
   }
 }
 
-/** 示例结果底图：卡片里的图与单列虚化底图（--wc-result-ambient）共用同一个地址。 */
-function samplePoster(img: string) {
-  return `/film/auth-film-poster-${img}.webp`;
-}
-
 export function DirectGenerationStudio({
   modality,
   onModalityChange,
@@ -284,6 +286,10 @@ export function DirectGenerationStudio({
   const [historyUserId, setHistoryUserId] = useState<string | null>(null);
   const lastIdentityUserIdRef = useRef<string | null>(null);
   const [hiddenArtifactKeys, setHiddenArtifactKeys] = useState<Set<string>>(() => new Set());
+  // 与 state 同步的镜像：持久化回调在 useCallback 里跑，不能为它频繁重建依赖。
+  const hiddenArtifactKeysRef = useRef<ReadonlySet<string>>(new Set());
+  // 已删除媒体的墓碑：从服务端拉回历史时据此跳过回填，避免删完刷新又出现。
+  const deletedMediaRef = useRef<ReadonlySet<string>>(new Set());
   const [materialDropActive, setMaterialDropActive] = useState(false);
   const [materialInputFeedback, setMaterialInputFeedback] = useState<string | null>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
@@ -455,7 +461,28 @@ export function DirectGenerationStudio({
     }),
     [referenceInputs],
   );
-  const referenceIssue = model ? directReferenceIssue(model, draft.references) : null;
+  // In the hosted multi-reference route a pasted still counts as a reference
+  // even when there is just one. Dedicated first/last-frame providers differ.
+  const referenceDuration =
+    model &&
+    !customSelected &&
+    referenceCounts.images > 0 &&
+    model.modality === "video" &&
+    /^(?:Kling|可灵)\s*4\.0(?:\s|$)/i.test(model.label) &&
+    /多图参考固定\s*6\s*秒/.test(model.description)
+      ? model.parameters.find(
+          (p) =>
+            /^(duration|duration_seconds|durationSeconds)$/.test(p.name) &&
+            p.options?.some((o) => String(o) === "6"),
+        )
+      : undefined;
+  const incompatibleDuration =
+    referenceDuration &&
+    String(draft.parameters[referenceDuration.name] ?? referenceDuration.default) !== "6";
+  const referenceIssue = model
+    ? (directReferenceIssue(model, draft.references) ??
+      (incompatibleDuration ? "使用参考图时，请将视频时长设为 6 秒" : null))
+    : null;
   const materialControls = useMemo(
     () => directMaterialControls(model, draft.references),
     [model, draft.references],
@@ -766,7 +793,11 @@ export function DirectGenerationStudio({
 
   const updateJob = useCallback(
     (target: DirectModality, job: PublicGenerationJob) => {
-      persistGeneratedJobArtifacts(job);
+      // 刚出图：只登记资产库元数据，原图字节排进空闲队列。用户此刻在看的是
+      // 画廊瓦片，同步再拉一份整份原图只会挤占同一条链路。
+      persistGeneratedJobArtifacts(job, hiddenArtifactKeysRef.current, deletedMediaRef.current, {
+        deferredBytes: true,
+      });
       setDrafts((current) => {
         const draftState = current[target];
         const existing = draftState.jobs.find((item) => item.id === job.id);
@@ -831,9 +862,15 @@ export function DirectGenerationStudio({
     const storedImage = keepStored(stored.image);
     const storedVideo = keepStored(stored.video);
     const storedAudio = keepStored(stored.audio);
-    setHiddenArtifactKeys(readDirectGenerationHiddenArtifacts(identityUserId));
+    const hiddenKeys = readDirectGenerationHiddenArtifacts(identityUserId);
+    hiddenArtifactKeysRef.current = hiddenKeys;
+    setHiddenArtifactKeys(hiddenKeys);
+    const deletedMedia = readDirectGenerationDeletedMedia(identityUserId);
+    deletedMediaRef.current = deletedMedia;
     for (const job of [...storedImage, ...storedVideo, ...storedAudio]) {
-      persistGeneratedJobArtifacts(job);
+      // 只是把历史登记回资产库元数据；不预下载媒体字节，否则一次登录会把
+      // 过去几十条视频重新灌进 IndexedDB（体积、带宽、解码都被拖慢）。
+      persistGeneratedJobArtifacts(job, hiddenKeys, deletedMedia, { cacheBytes: false });
       watch(job.modality as DirectModality, job);
     }
     setDrafts((current) => ({
@@ -847,7 +884,15 @@ export function DirectGenerationStudio({
       .then((jobs) => {
         if (!active || useIdentityStore.getState().session?.user.id !== identityUserId) return;
         for (const job of jobs) {
-          persistGeneratedJobArtifacts(job);
+          // 用 ref 而不是闭包里的旧集合：请求在飞的时候用户可能刚删过结果。
+          persistGeneratedJobArtifacts(
+            job,
+            hiddenArtifactKeysRef.current,
+            deletedMediaRef.current,
+            {
+              cacheBytes: false,
+            },
+          );
           if (job.modality === "image" || job.modality === "video" || job.modality === "audio")
             watch(job.modality, job);
         }
@@ -885,16 +930,30 @@ export function DirectGenerationStudio({
     });
   }, [drafts.image.jobs, drafts.video.jobs, drafts.audio.jobs, historyUserId, identityUserId]);
 
-  const removeGeneratedArtifact = (jobId: string, artifactId: string) => {
-    const key = directGenerationArtifactKey(jobId, artifactId);
+  const removeGeneratedArtifact = (job: PublicGenerationJob, artifact: GenerationArtifact) => {
+    if (artifact.kind === "text") return;
+    const key = directGenerationArtifactKey(job.id, artifact.id);
+    const mediaKey = directGenerationArtifactKey(job.id, artifact.mediaId);
     setHiddenArtifactKeys((current) => {
-      if (current.has(key)) return current;
+      if (current.has(key) && current.has(mediaKey)) return current;
       const next = new Set(current);
       next.add(key);
+      // 首页按 mediaId 过滤，快速生成按 artifact.id 过滤：两套键都要写。
+      next.add(mediaKey);
+      hiddenArtifactKeysRef.current = next;
       // 游客的直连结果也要能删：没有账号就没有可持久化的位置，只在本次会话生效。
       if (identityUserId) writeDirectGenerationHiddenArtifacts(identityUserId, next);
       return next;
     });
+    // 结果一完成就会被自动写进资产库（persistGeneratedJobArtifacts），只写隐藏标记
+    // 的话首页「创作历史 / 资产库」里它还留着、本地存储也降不下来：这里同步清掉
+    // 资产库副本并释放媒体缓存与服务端素材（同时落墓碑，防止重新拉历史时回填）。
+    // 直连（BYOK）结果本就只在本机，跳过。
+    if (!job.id.startsWith("browser:")) {
+      void deleteGeneratedArtifactCopy(mediaFromArtifact(artifact), identityUserId).catch(
+        () => undefined,
+      );
+    }
   };
 
   const chooseModel = (nextId: string) => {
@@ -954,7 +1013,10 @@ export function DirectGenerationStudio({
   };
 
   const reusePromptFromJob = (job: PublicGenerationJob) => {
-    const prompt = typeof job.parameters?.prompt === "string" ? job.parameters.prompt : "";
+    if (typeof job.parameters?.prompt === "string") applyPrompt(job.parameters.prompt);
+  };
+
+  const applyPrompt = (prompt: string) => {
     if (!prompt) return;
     updatePrompt(prompt, prompt.length);
     requestAnimationFrame(() => {
@@ -1048,7 +1110,7 @@ export function DirectGenerationStudio({
     const index = lightboxItems.findIndex((entry) => entry.key === item.key);
     const target = completedArtifacts[index];
     if (!target) return;
-    removeGeneratedArtifact(target.job.id, target.artifact.id);
+    removeGeneratedArtifact(target.job, target.artifact);
     // 删掉当前项后列表变短，序号回退一格；删完后由渲染处的长度判断负责关闭。
     setLightboxIndex((current) =>
       current === null ? null : Math.max(0, current - (index < current ? 1 : 0)),
@@ -1061,6 +1123,40 @@ export function DirectGenerationStudio({
     if (target) reusePromptFromJob(target.job);
     setLightboxIndex(null);
   };
+
+  // Reuse the list while editing a prompt. Events must read the most recently
+  // committed model, identity and draft, even on tiles rendered earlier.
+  const resultActions = useRef({
+    removeGeneratedArtifact,
+    reusePromptFromJob,
+    reuseReferencesFromJob,
+    openLightbox,
+  });
+  useLayoutEffect(() => {
+    resultActions.current = {
+      removeGeneratedArtifact,
+      reusePromptFromJob,
+      reuseReferencesFromJob,
+      openLightbox,
+    };
+  });
+  const resultTiles = useMemo(
+    () =>
+      completedArtifacts.map(({ job, artifact }, index) => (
+        <DirectResultMedia
+          key={`${job.id}:${artifact.id}`}
+          job={job}
+          artifact={artifact}
+          modality={modality}
+          decodePriority={index < 8 ? "high" : "low"}
+          onRemove={() => resultActions.current.removeGeneratedArtifact(job, artifact)}
+          onReusePrompt={() => resultActions.current.reusePromptFromJob(job)}
+          onReuseReferences={() => resultActions.current.reuseReferencesFromJob(job)}
+          onOpen={() => resultActions.current.openLightbox(`${job.id}:${artifact.id}`)}
+        />
+      )),
+    [completedArtifacts, modality],
+  );
 
   const chooseMention = (candidate: DirectMentionCandidate) => {
     if (!mentionRange) return;
@@ -1625,20 +1721,11 @@ export function DirectGenerationStudio({
       className="wc-entry-section wc-entry-section--generate"
       aria-label="快速生成"
     >
-      {/* 标题只占一行：工作台本身要在一屏内落地，营销式大标题（此前 46px 三行）
-          会把生成区推到折叠线以下，用户每次都得先滚一下才能开始。 */}
-      <div className="wc-direct-workbench-head">
-        <div className="wc-direct-workbench-title">
-          <span className="wc-entry-kicker">不打开画布也能开始</span>
-          <h2>快速生成</h2>
-        </div>
-        <p>选模型、写提示词、确认价格后立即生成；结果留在右侧，可放大、复用、下载或加入画布。</p>
-      </div>
-
       <div className="wc-direct-studio" data-direct-generation data-direct-modality={modality}>
         {/* 生成类型是切换器而不是版块：一行窄条（图标 + 名称），当前项的描述
             挪到同一行右侧，把纵向空间还给提示词与结果。 */}
         <div className="wc-direct-studio-tabs">
+          <h2>快速生成</h2>
           <div className="wc-direct-studio-tablist" role="tablist" aria-label="生成类型">
             {MODALITIES.map(({ value, label, icon: Icon }) => (
               <button
@@ -1654,7 +1741,9 @@ export function DirectGenerationStudio({
               </button>
             ))}
           </div>
-          <span className="wc-direct-studio-tab-hint">{activeOption.description}</span>
+          <span key={modality} className="wc-direct-studio-tab-hint">
+            {activeOption.description}
+          </span>
         </div>
 
         <div className="wc-direct-studio-body">
@@ -1676,11 +1765,7 @@ export function DirectGenerationStudio({
             <div className="wc-direct-composer-body">
               <header className="wc-direct-composer-header">
                 <div>
-                  <span className="wc-direct-index">
-                    01 /{" "}
-                    {modality === "image" ? "STILL" : modality === "video" ? "MOTION" : "SOUND"}
-                  </span>
-                  <h3>{activeOption.label}</h3>
+                  <h3 key={modality}>{activeOption.label}</h3>
                 </div>
                 <span className="wc-direct-live-dot">
                   <i aria-hidden="true" />
@@ -1942,6 +2027,21 @@ export function DirectGenerationStudio({
                       {draft.referenceError}
                     </p>
                   ) : null}
+                  {referenceDuration && incompatibleDuration && (
+                    <button
+                      className="wc-home-button"
+                      type="button"
+                      disabled={locked}
+                      onClick={() =>
+                        updateParameter(
+                          referenceDuration.name,
+                          referenceDuration.options?.find((o) => String(o) === "6"),
+                        )
+                      }
+                    >
+                      参考图模式需要 6 秒，切换时长
+                    </button>
+                  )}
                 </div>
               ) : null}
 
@@ -2123,7 +2223,7 @@ export function DirectGenerationStudio({
 
           <aside className="wc-direct-result" aria-label={`${activeOption.label}结果`}>
             <div className="wc-direct-result-topline">
-              <span>02 / RESULT</span>
+              <span>生成结果</span>
               <div className="wc-direct-result-tools">
                 <span className="wc-direct-result-status">
                   {status.tone === "ready" ? <Check aria-hidden="true" /> : null}
@@ -2161,19 +2261,7 @@ export function DirectGenerationStudio({
                       onReuseReferences={() => reuseReferencesFromJob(job)}
                     />
                   ))}
-                  {completedArtifacts.map(({ job, artifact }, index) => (
-                    <DirectResultMedia
-                      key={`${job.id}:${artifact.id}`}
-                      job={job}
-                      artifact={artifact}
-                      modality={modality}
-                      decodePriority={index < 8 ? "high" : "low"}
-                      onRemove={() => removeGeneratedArtifact(job.id, artifact.id)}
-                      onReusePrompt={() => reusePromptFromJob(job)}
-                      onReuseReferences={() => reuseReferencesFromJob(job)}
-                      onOpen={() => openLightbox(`${job.id}:${artifact.id}`)}
-                    />
-                  ))}
+                  {resultTiles}
                 </div>
               ) : activeJobs.length ? (
                 <div className="wc-direct-progress-list" role="status">
@@ -2181,142 +2269,10 @@ export function DirectGenerationStudio({
                     <GeneratingTile key={job.id} job={job} />
                   ))}
                 </div>
-              ) : modality === "audio" ? (
-                // 音频没有可供展示的静态示例图，也不再借用视频示例卡
-                // （示例卡上是视频模型与成片，挂在音频页属于误导）。
-                <div
-                  className="wc-direct-result-gallery"
-                  aria-label="音频结果"
-                  data-result-layout={resultLayout}
-                >
-                  <p className="wc-direct-sample-note">
-                    音频结果会以播放器形式出现在这里，可直接试听 / 下载 / 加入画布。
-                    提示词可写音乐风格与情绪，也可以直接写要朗读的文字。
-                  </p>
-                </div>
               ) : (
-                <div
-                  className="wc-direct-result-gallery"
-                  aria-label="示例结果"
-                  data-result-layout={resultLayout}
-                >
-                  <p className="wc-direct-sample-note">
-                    示例预览 · 生成完成后这里换成你的真实成品，每张可放大 / 复用 / 下载 / 加入画布
-                  </p>
-                  {(modality === "image"
-                    ? [
-                        {
-                          img: "docking",
-                          ratio: "1 / 1",
-                          model: "GPT Image 2.5 · 1:1",
-                          prompt: "赛博朋克城市夜景，霓虹与雨雾",
-                        },
-                        {
-                          img: "ocean",
-                          ratio: "16 / 9",
-                          model: "Gemini 3 Pro Image · 16:9",
-                          prompt: "清晨海面薄雾，金色晨光",
-                        },
-                        {
-                          img: "blackhole",
-                          ratio: "9 / 16",
-                          model: "Seedream 4.0 · 9:16",
-                          prompt: "黑洞吸积盘，竖版手机壁纸",
-                        },
-                        {
-                          img: "ocean",
-                          ratio: "4 / 3",
-                          model: "GPT Image 2.5 · 4:3",
-                          prompt: "阴天亮光的海面，广角构图",
-                        },
-                        {
-                          img: "docking",
-                          ratio: "3 / 4",
-                          model: "Seedream 4.0 · 3:4",
-                          prompt: "空间站维修舱，竖构图特写",
-                        },
-                        {
-                          img: "blackhole",
-                          ratio: "3 / 2",
-                          model: "Gemini 3 Pro Image · 3:2",
-                          prompt: "吸积盘边缘，横向电影感",
-                        },
-                      ]
-                    : [
-                        {
-                          img: "docking",
-                          ratio: "16 / 9",
-                          model: "Veo 3.1 · 8 秒",
-                          prompt: "星舰缓缓接近空间站，环绕运镜",
-                        },
-                        {
-                          img: "ocean",
-                          ratio: "9 / 16",
-                          model: "可灵 Kling 2.5 · 5 秒",
-                          prompt: "竖版浪花特写，慢镜头",
-                        },
-                        {
-                          img: "blackhole",
-                          ratio: "1 / 1",
-                          model: "Seedance 1.1 · 10 秒",
-                          prompt: "黑洞潮汐撕裂，方画幅",
-                        },
-                        {
-                          img: "ocean",
-                          ratio: "4 / 3",
-                          model: "Veo 3.1 · 4 秒",
-                          prompt: "礁石与晨雾，4:3 画幅",
-                        },
-                      ]
-                  ).map((tile, index) => (
-                    <figure
-                      className="wc-direct-result-tile"
-                      key={index}
-                      // 单列拿这张示例图自己当虚化底图，把画幅两侧的留白铺满。
-                      style={
-                        {
-                          "--wc-result-ambient": `url("${samplePoster(tile.img)}")`,
-                        } as CSSProperties
-                      }
-                    >
-                      <header className="wc-direct-result-head">
-                        <span className="wc-direct-result-model" title={tile.model}>
-                          {tile.model}
-                        </span>
-                      </header>
-                      {/* 单列按示例声明的比例展示，方便对比 1:1 / 16:9 / 9:16 / 4:3 等
-                          常见画幅；二列三列仍是紧凑方图，真实结果始终按原图比例。 */}
-                      <div
-                        className="wc-direct-result-media"
-                        data-sample-ratio={resultLayout === "1" ? tile.ratio : undefined}
-                        style={resultLayout === "1" ? { aspectRatio: tile.ratio } : undefined}
-                      >
-                        <img
-                          src={samplePoster(tile.img)}
-                          alt="示例结果"
-                          draggable={false}
-                          loading="lazy"
-                        />
-                        <span className="wc-direct-sample-badge">示例</span>
-                      </div>
-                      <div className="wc-direct-result-body">
-                        <span className="wc-direct-result-caption" title={tile.prompt}>
-                          {tile.prompt}
-                        </span>
-                        <div className="wc-direct-result-controls" aria-hidden="true">
-                          <button type="button" tabIndex={-1} title="复用提示词">
-                            <RotateCcw aria-hidden="true" />
-                          </button>
-                          <button type="button" tabIndex={-1} title="加入画布">
-                            <ImagePlus aria-hidden="true" />
-                          </button>
-                          <button type="button" tabIndex={-1} title="下载">
-                            <ArrowDownToLine aria-hidden="true" />
-                          </button>
-                        </div>
-                      </div>
-                    </figure>
-                  ))}
+                <div key={modality} className="wc-direct-result-blank">
+                  <activeOption.icon aria-hidden="true" />
+                  <span>生成的{activeOption.label.replace("生成", "")}会显示在这里</span>
                 </div>
               )}
             </div>
@@ -2422,9 +2378,38 @@ function GeneratingTile({
   onReuseReferences?: () => void;
 }) {
   const prompt = typeof job.parameters?.prompt === "string" ? job.parameters.prompt : "";
+  // 进度条停着不代表界面停着：把真实已等待时长摆出来，用户才能判断这张图
+  // 是在慢慢出、还是卡住了。计时只驱动文案，不参与任何任务状态判定。
+  const elapsedMs = useJobElapsed(job.startedAt ?? job.createdAt, true);
+  const stalled = useGenerationStall({
+    jobId: job.id,
+    jobVersion: job.version,
+    status: job.status,
+    // 服务端这份快照的写入时间：重新打开一个几分钟前就卡住的任务时，
+    // 「长时间未推进」立刻成立，而不是先假装正常再等满阈值。
+    updatedAt: job.updatedAt,
+  });
+  const statusText = `${jobStatusLabel(job.status)} · 已等待 ${formatElapsedWait(elapsedMs)}`;
+  // 提示必须和真实阶段一致：还在提交、已经排队、上游正在画，是三件不同的事，
+  // 用一个笼统的「等待中」把它们抹平只会让用户更困惑。
+  const stallHint = stalled
+    ? "生成长时间未推进；任务仍在队列里，可继续等待"
+    : job.status === "submission_unknown"
+      ? "提交结果待确认；再次点击会创建新的请求并正常扣费"
+      : job.status === "validating"
+        ? "上游已产出结果，正在校验并保存"
+        : job.status === "running"
+          ? "上游正在出图；百分比由上游给出，可能长时间不动"
+          : "已提交，等待上游确认并排队";
   if (!compact) {
     return (
-      <div className="wc-direct-generating" role="status" aria-label={`生成中 ${job.progress}%`}>
+      <div
+        className={`wc-direct-generating ${stalled ? "is-stalled" : ""}`}
+        role="status"
+        aria-label={`${jobStatusLabel(job.status)} ${job.progress}%，已等待 ${formatElapsedWait(elapsedMs)}`}
+        data-stalled={stalled ? "true" : undefined}
+        data-generation-stage={job.status}
+      >
         <span className="wc-direct-generating-aura" aria-hidden="true" />
         <span className="wc-direct-generating-shine" aria-hidden="true" />
         <span className="wc-direct-generating-particles" aria-hidden="true">
@@ -2437,7 +2422,8 @@ function GeneratingTile({
         <div className="wc-direct-generating-copy">
           <Sparkles aria-hidden="true" className="wc-direct-generating-spark" />
           <strong>{job.progress}%</strong>
-          <small>{jobStatusLabel(job.status)}</small>
+          <small>{statusText}</small>
+          <small className="wc-direct-generating-hint">{stallHint}</small>
           <i className="wc-direct-generating-bar">
             <span style={{ width: `${job.progress}%` }} />
           </i>
@@ -2447,9 +2433,11 @@ function GeneratingTile({
   }
   return (
     <figure
-      className="wc-direct-result-tile is-generating"
+      className={`wc-direct-result-tile is-generating ${stalled ? "is-stalled" : ""}`}
       role="status"
-      aria-label={`生成中 ${job.progress}%`}
+      aria-label={`${jobStatusLabel(job.status)} ${job.progress}%，已等待 ${formatElapsedWait(elapsedMs)}`}
+      data-stalled={stalled ? "true" : undefined}
+      data-generation-stage={job.status}
     >
       <header className="wc-direct-result-head">
         <span className="wc-direct-result-model" title={job.modelLabel}>
@@ -2470,7 +2458,8 @@ function GeneratingTile({
           <div className="wc-direct-generating-copy">
             <Sparkles aria-hidden="true" className="wc-direct-generating-spark" />
             <strong>{job.progress}%</strong>
-            <small>{jobStatusLabel(job.status)}</small>
+            <small>{statusText}</small>
+            {stalled ? <small className="wc-direct-generating-hint">{stallHint}</small> : null}{" "}
             <i className="wc-direct-generating-bar">
               <span style={{ width: `${job.progress}%` }} />
             </i>
@@ -2535,11 +2524,6 @@ const DirectResultMedia = memo(function DirectResultMedia({
     () => (artifact.kind === "text" ? null : mediaFromArtifact(artifact)),
     [artifact],
   );
-  // 画廊瓦片只有 ~200px 见方：图片请求 512px 缩略变体（与画布节点同一语义），
-  // 一进页面的整页原图下载/解码是工作台加载卡顿的主因。放大查看走独立的
-  // useMediaUrl 原图，画质不受影响。本地 IndexedDB 命中时 thumb 与原图同字节。
-  const { url } = useMediaUrl(media);
-  const { url: thumbUrl } = useMediaThumbUrl(media);
   if (!media) return null;
 
   if (modality === "audio") {
@@ -2548,7 +2532,6 @@ const DirectResultMedia = memo(function DirectResultMedia({
         key={media.id}
         job={job}
         media={media}
-        url={url}
         onRemove={onRemove}
         onReusePrompt={onReusePrompt}
       />
@@ -2559,8 +2542,6 @@ const DirectResultMedia = memo(function DirectResultMedia({
       key={media.id}
       job={job}
       media={media}
-      url={url}
-      displayUrl={thumbUrl ?? url}
       decodePriority={decodePriority}
       onRemove={onRemove}
       onReusePrompt={onReusePrompt}
@@ -2572,7 +2553,6 @@ const DirectResultMedia = memo(function DirectResultMedia({
       key={media.id}
       job={job}
       media={media}
-      url={url}
       onRemove={onRemove}
       onReusePrompt={onReusePrompt}
       onReuseReferences={onReuseReferences}
@@ -2596,8 +2576,6 @@ const RESULT_IMAGE_AUTO_RETRY_DELAYS_MS = [3_000, 10_000, 30_000, 60_000] as con
 function DirectImageResult({
   job,
   media,
-  url,
-  displayUrl,
   decodePriority = "normal",
   onRemove,
   onReusePrompt,
@@ -2606,15 +2584,16 @@ function DirectImageResult({
 }: {
   job: PublicGenerationJob;
   media: CanvasMedia;
-  url: string | null;
-  /** 画廊展示地址（服务器图片为 512px 缩略变体）；下载/放大仍走 url 原图。 */
-  displayUrl: string | null;
   decodePriority?: "high" | "normal" | "low";
   onRemove: () => void;
   onReusePrompt: () => void;
   onReuseReferences: () => void;
   onOpen: () => void;
 }) {
+  // Use a thumbnail only for display. Downloads retain the original media.
+  const { url } = useMediaUrl(media);
+  const { url: thumbUrl } = useMediaThumbUrl(media);
+  const displayUrl = thumbUrl ?? url;
   const [retryTick, setRetryTick] = useState(0);
   const autoAttempts = useRef(0);
   const autoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2658,6 +2637,7 @@ function DirectImageResult({
       url={url}
       displayUrl={displayUrl}
       decodePriority={decodePriority}
+      attempt={retryTick}
       onRemove={onRemove}
       onReusePrompt={onReusePrompt}
       onReuseReferences={onReuseReferences}
@@ -2675,6 +2655,7 @@ function DirectImageResultContent({
   url,
   displayUrl,
   decodePriority = "normal",
+  attempt = 0,
   onRemove,
   onReusePrompt,
   onReuseReferences,
@@ -2689,6 +2670,8 @@ function DirectImageResultContent({
   /** 画廊展示地址（缩略变体）；与 url 不同时只用于 <img> 显示。 */
   displayUrl: string | null;
   decodePriority?: "high" | "normal" | "low";
+  /** 第几次展示尝试（自动重试会递增）；只用于如实说明「重试中」。 */
+  attempt?: number;
   onRemove: () => void;
   onReusePrompt: () => void;
   onReuseReferences: () => void;
@@ -2711,6 +2694,19 @@ function DirectImageResultContent({
   const readyUrl = remote ? (decoded?.url ?? null) : imageSourceUrl;
   const loading = !readyUrl && !error;
   const failed = Boolean(error) && !decoded;
+
+  // 读取耗时：任务已经完成，但字节还在路上时，界面必须说清楚「等的是读取」。
+  // 计时不参与任何任务状态判定，只决定文案与时长提示。
+  const elapsedMs = useResultReadElapsed(loading);
+  const readStage = resultReadStage({ elapsedMs, retrying: false });
+  // 提示必须点名「生成已完成、等的是文件」，否则用户无法区分「还在出图」和
+  // 「图已经出来了但读不出来」。自动重试过几次也如实写在提示里。
+  const readHint =
+    attempt > 0
+      ? `生成本身已完成，正在第 ${attempt + 1} 次重取文件`
+      : readStage === "slow"
+        ? "生成本身已完成，文件仍在传输；网络较慢时可继续等待"
+        : "生成本身已完成，正在取回结果文件";
 
   // 成功即重置自动重试计数；失败则按退避间隔安排下一次自动重试。
   useEffect(() => {
@@ -2775,15 +2771,17 @@ function DirectImageResultContent({
             loading 的高度会与卡片高度互相引用，把媒体区挤压塌缩成 0，
             整行卡片退化为只剩文字。 */}
         {loading ? (
-          <div className="wc-direct-result-loading" role="status">
+          <div className="wc-direct-result-loading" role="status" aria-live="polite">
             <LoaderCircle className="is-spinning" aria-hidden="true" />
-            <span>正在读取结果</span>
+            <span>{resultReadLabel(readStage, elapsedMs)}</span>
+            <small className="wc-direct-result-loading-hint">{readHint}</small>
           </div>
         ) : null}
         {failed ? (
           <div className="wc-direct-result-loading is-error" role="alert">
             <AlertCircle aria-hidden="true" />
-            <span>结果加载失败</span>
+            <span>结果读取失败</span>
+            <small className="wc-direct-result-loading-hint">生成本身已完成，只是没取到文件</small>
             <button type="button" onClick={onRetry}>
               <RefreshCw aria-hidden="true" />
               重新加载
@@ -2823,14 +2821,12 @@ function DirectImageResultContent({
 }
 
 /**
- * 视频结果使用固定比例占位：视频元素常驻以持续加载（窗口隐藏/移动端解码暂停不会
- * 被当成失败），首帧就绪（loadeddata）后才切换显示；失败保持显式可重试状态。
- * 恢复可见后若仍未就绪则继续加载。
+ * Keep the tile geometry and actions, but release off-screen decoders, URL leases
+ * and loading timers. A download or a keyboard focus must survive scrolling.
  */
 function DirectVideoResult({
   job,
   media,
-  url,
   onRemove,
   onReusePrompt,
   onReuseReferences,
@@ -2838,7 +2834,6 @@ function DirectVideoResult({
 }: {
   job: PublicGenerationJob;
   media: CanvasMedia;
-  url: string | null;
   onRemove: () => void;
   onReusePrompt: () => void;
   onReuseReferences: () => void;
@@ -2848,10 +2843,17 @@ function DirectVideoResult({
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const { ref, inViewport } = useInViewport<HTMLElement>({ rootMargin: "160px 0px" });
+  const [focused, setFocused] = useState(false);
+  const preview = inViewport || focused;
+  const { url } = useMediaUrl(preview || downloading ? media : null);
+  // 成片读取同样要说清「等的是文件」：一分钟的等待和一次失败看起来必须不同。
+  const elapsedMs = useResultReadElapsed(preview && phase === "loading");
+  const readStage = resultReadStage({ elapsedMs, retrying: false });
 
   useEffect(() => {
-    setPhase("loading");
-  }, [url]);
+    if (!preview || !url) setPhase("loading");
+  }, [preview, url]);
 
   const resumeLoading = useCallback(() => {
     const video = videoRef.current;
@@ -2862,10 +2864,11 @@ function DirectVideoResult({
   }, [phase, url]);
 
   useEffect(() => {
+    if (!preview || !url || phase !== "loading") return;
     const onVisible = () => resumeLoading();
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [resumeLoading]);
+  }, [phase, preview, resumeLoading, url]);
 
   const retry = () => {
     setPhase("loading");
@@ -2889,7 +2892,14 @@ function DirectVideoResult({
   const prompt = typeof job.parameters?.prompt === "string" ? job.parameters.prompt : "";
 
   return (
-    <figure className="wc-direct-result-tile is-video">
+    <figure
+      ref={ref}
+      className="wc-direct-result-tile is-video"
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
+    >
       <header className="wc-direct-result-head">
         <span className="wc-direct-result-model" title={job.modelLabel}>
           {job.modelLabel}
@@ -2897,20 +2907,22 @@ function DirectVideoResult({
       </header>
       <div
         className={`wc-direct-result-media wc-direct-result-media--video ${phase === "ready" ? "is-ready" : ""}`}
-        aria-busy={phase === "loading" ? "true" : undefined}
+        aria-busy={preview && phase === "loading" ? "true" : undefined}
         onDoubleClick={onOpen}
       >
         {/* 卡片里只留静音首帧占位，完整播放交给放大层，避免每个视频都常驻解码。 */}
-        <video
-          ref={videoRef}
-          src={url ?? undefined}
-          aria-label="生成的视频结果"
-          muted
-          playsInline
-          preload="metadata"
-          onLoadedData={() => setPhase("ready")}
-          onError={() => setPhase("error")}
-        />
+        {preview && url ? (
+          <video
+            ref={videoRef}
+            src={url}
+            aria-label="生成的视频结果"
+            muted
+            playsInline
+            preload="metadata"
+            onLoadedData={() => setPhase("ready")}
+            onError={() => setPhase("error")}
+          />
+        ) : null}
         {phase === "ready" ? (
           <>
             <button
@@ -2933,16 +2945,20 @@ function DirectVideoResult({
             </button>
           </>
         ) : null}
-        {phase === "loading" ? (
-          <div className="wc-direct-result-loading is-video" role="status">
+        {preview && phase === "loading" ? (
+          <div className="wc-direct-result-loading is-video" role="status" aria-live="polite">
             <LoaderCircle className="is-spinning" aria-hidden="true" />
-            <span>正在读取结果</span>
+            <span>{resultReadLabel(readStage, elapsedMs)}</span>
+            <small className="wc-direct-result-loading-hint">
+              生成本身已完成，正在取回成片文件
+            </small>
           </div>
         ) : null}
         {phase === "error" ? (
           <div className="wc-direct-result-loading is-error" role="alert">
             <AlertCircle aria-hidden="true" />
-            <span>结果加载失败</span>
+            <span>成片读取失败</span>
+            <small className="wc-direct-result-loading-hint">生成本身已完成，只是没取到文件</small>
             <button type="button" onClick={retry}>
               <RefreshCw aria-hidden="true" />
               重新加载
@@ -2999,19 +3015,20 @@ function DirectVideoResult({
 function DirectAudioResult({
   job,
   media,
-  url,
   onRemove,
   onReusePrompt,
 }: {
   job: PublicGenerationJob;
   media: CanvasMedia;
-  url: string | null;
   onRemove: () => void;
   onReusePrompt: () => void;
 }) {
+  const { url } = useMediaUrl(media);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const prompt = typeof job.parameters?.prompt === "string" ? job.parameters.prompt : "";
+  const elapsedMs = useResultReadElapsed(!url);
+  const readStage = resultReadStage({ elapsedMs, retrying: false });
 
   const handleDownload = async () => {
     if (!url || downloading) return;
@@ -3037,9 +3054,12 @@ function DirectAudioResult({
         {url ? (
           <MiniAudioPlayer src={url} label={prompt || job.modelLabel} />
         ) : (
-          <div className="wc-direct-result-loading" role="status">
+          <div className="wc-direct-result-loading" role="status" aria-live="polite">
             <LoaderCircle className="is-spinning" aria-hidden="true" />
-            <span>正在读取结果</span>
+            <span>{resultReadLabel(readStage, elapsedMs)}</span>
+            <small className="wc-direct-result-loading-hint">
+              生成本身已完成，正在取回音频文件
+            </small>
           </div>
         )}
       </div>
@@ -3084,16 +3104,54 @@ function isLocalDecodedUrl(url: string) {
 
 const generatedArtifactPersistence = new Map<string, Promise<void>>();
 
-function persistGeneratedJobArtifacts(job: PublicGenerationJob) {
+function persistGeneratedJobArtifacts(
+  job: PublicGenerationJob,
+  hiddenKeys?: ReadonlySet<string>,
+  deletedMediaIds?: ReadonlySet<string>,
+  options?: {
+    /**
+     * 是否把服务端媒体下载进本地缓存。历史回填只登记资产库元数据，绝不为了
+     * 「让首页有缩略图」把整段视频重新拉下来——这是本地占用暴涨与打开页面
+     * 奇慢的主要来源。结果真正产生（或用户在本地查看）时才按需落盘。
+     */
+    cacheBytes?: boolean;
+    /**
+     * 落盘优先级。刚完成的任务走后台空闲队列：那份原图字节和用户正在看的
+     * 画廊瓦片用的是同一条链路，同步抢带宽会把「结果出不来」直接拖成分钟级。
+     */
+    deferredBytes?: boolean;
+  },
+) {
   // 直连（BYOK）结果由 executeCustomGeneration 直接写进本地媒体库，
   // 没有服务端副本可回源；对它们做缓存只会产生无意义的 404。
   if (job.id.startsWith("browser:")) return;
   if (job.status !== "completed") return;
   for (const artifact of job.artifacts) {
     if (artifact.kind === "text" || generatedArtifactPersistence.has(artifact.mediaId)) continue;
+    // 删过的产物不能再被历史回填进资产库：媒体墓碑管「从服务端重新拉回来的任务」，
+    // 隐藏键同时认 artifact.id（产物键）和 mediaId（首页键）两套写法。
+    if (deletedMediaIds?.has(artifact.mediaId)) continue;
+    if (
+      hiddenKeys?.has(directGenerationArtifactKey(job.id, artifact.id)) ||
+      hiddenKeys?.has(directGenerationArtifactKey(job.id, artifact.mediaId))
+    ) {
+      continue;
+    }
     const media = mediaFromArtifact(artifact);
     const kind = artifact.kind;
-    const request = Promise.all([cacheServerMedia(media), ensureMediaAsset(media, kind, "canvas")])
+    const ensure = ensureMediaAsset(media, kind, "canvas");
+    const cacheBytes =
+      options?.cacheBytes === false
+        ? Promise.resolve(false)
+        : options?.deferredBytes
+          ? // 排队而不是立刻下载：等界面空闲（无视口拖动/节点手势）时再落盘。
+            // 写盘前会重新核对删除墓碑与隐藏键——排队期间用户删掉这张结果的话，
+            // 绝不能又把字节拉回来占住本地空间。
+            queueServerMediaCache(media, undefined, () =>
+              isArtifactStillWanted(job.id, artifact.id, artifact.mediaId),
+            )
+          : cacheServerMedia(media);
+    const request = Promise.all([cacheBytes, ensure])
       .then(() => undefined)
       .catch(() => undefined)
       .finally(() => {
@@ -3103,6 +3161,22 @@ function persistGeneratedJobArtifacts(job: PublicGenerationJob) {
       });
     generatedArtifactPersistence.set(artifact.mediaId, request);
   }
+}
+
+/**
+ * 排队落盘的存活检查：真正开始下载前再问一次「这张结果还要不要」。
+ * 排队期间用户可能已经删掉它——那就不该再占用带宽与本地空间。
+ */
+function isArtifactStillWanted(jobId: string, artifactId: string, mediaId: string) {
+  const userId = useIdentityStore.getState().session?.user.id;
+  const id = userId ?? null;
+  const deleted = id ? readDirectGenerationDeletedMedia(id) : new Set<string>();
+  if (deleted.has(mediaId)) return false;
+  const hidden = id ? readDirectGenerationHiddenArtifacts(id) : new Set<string>();
+  return !(
+    hidden.has(directGenerationArtifactKey(jobId, artifactId)) ||
+    hidden.has(directGenerationArtifactKey(jobId, mediaId))
+  );
 }
 
 function mediaFromArtifact(artifact: Exclude<GenerationArtifact, { kind: "text" }>): CanvasMedia {

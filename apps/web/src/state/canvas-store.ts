@@ -56,6 +56,7 @@ import {
 } from "../lib/canvas-node-projection";
 import { generationParametersAspectRatio } from "../lib/node-size";
 import { pruneDisconnectedPromptReferences } from "../lib/prompt-references";
+import { sameGraphValue } from "../lib/same-graph-value";
 import { LEGACY_PROJECT_STORAGE_KEY, loadProjectLibrary } from "../lib/project-library";
 import {
   cancelServerMediaDeletion,
@@ -91,6 +92,31 @@ type GenerationUpdateOptions = {
 
 type GenerationUpdate =
   Partial<CanvasNodeData> | ((node: WeftcanvasNode) => Partial<CanvasNodeData>);
+
+/**
+ * 批量改提示词的三种模式：整批替换、在原文末尾追加、原文查找替换。
+ * find 为空时查找替换整批跳过，避免把所有提示词清空。
+ */
+export type BatchPromptSpec =
+  | { mode: "replace"; text: string }
+  | { mode: "append"; text: string }
+  | { mode: "findReplace"; find: string; replace: string };
+
+/** 批量改提示词只作用于会拿 body 当提示词去生成的节点；文本节点 body 是内容本身。 */
+export const batchPromptEditableKinds = new Set(["image", "video", "audio"]);
+
+/** 按模式计算单个节点的新 body；没有变化返回 null（调用方据此跳过该节点）。 */
+export function computeBatchPromptBody(body: string, spec: BatchPromptSpec): string | null {
+  if (spec.mode === "replace") return spec.text === body ? null : spec.text;
+  if (spec.mode === "append") {
+    const separator = body && spec.text && !body.endsWith("\n") ? "\n" : "";
+    const next = `${body}${separator}${spec.text}`;
+    return next === body ? null : next;
+  }
+  if (!spec.find) return null;
+  const next = body.split(spec.find).join(spec.replace);
+  return next === body ? null : next;
+}
 
 type MediaDimensionUpdate = {
   id: string;
@@ -174,6 +200,11 @@ type CanvasState = {
     options?: { record?: boolean; preferredParameter?: string; force?: boolean },
   ) => void;
   updateNodeData: (id: string, patch: Partial<CanvasNodeData>, record?: boolean) => void;
+  /**
+   * 批量改提示词：对选中的一批生成节点（image/video/audio）按同一规则改写 body，
+   * 整批记为一次撤销。返回实际发生改写的节点 id（内容没变的跳过）。
+   */
+  applyBatchPromptEdit: (nodeIds: string[], spec: BatchPromptSpec) => string[];
   setNodeMedia: (id: string, media: CanvasMedia, record?: boolean) => void;
   setNodeMediaDimensions: (updates: MediaDimensionUpdate[]) => void;
   applyGenerationUpdate: (
@@ -293,29 +324,6 @@ function cloneNodeForReuse(
 const transientNodeFields = new Set(["selected", "dragging", "measured"]);
 const transientEdgeFields = new Set(["selected"]);
 
-function sameGraphValue(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (left === null || right === null || typeof left !== "object" || typeof right !== "object")
-    return false;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
-    for (let index = 0; index < left.length; index += 1) {
-      if (!sameGraphValue(left[index], right[index])) return false;
-    }
-    return true;
-  }
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const leftKeys = Object.keys(leftRecord);
-  const rightKeys = Object.keys(rightRecord);
-  if (leftKeys.length !== rightKeys.length) return false;
-  for (const key of leftKeys) {
-    if (!Object.hasOwn(rightRecord, key) || !sameGraphValue(leftRecord[key], rightRecord[key]))
-      return false;
-  }
-  return true;
-}
-
 function sameGraphRecordExcept(left: object, right: object, transientFields: ReadonlySet<string>) {
   if (left === right) return true;
   const leftRecord = left as Record<string, unknown>;
@@ -351,11 +359,13 @@ function loadInitialState() {
     if (project) {
       const nodes = (project.nodes as WeftcanvasNode[]).map(restoreNodeDimensions);
       const edges = project.edges as WeftcanvasEdge[];
+      const configured = syncAllConfigurationTargets(nodes, edges);
       return {
         projectId: project.id,
         projectName: project.name,
         createdAt: project.createdAt,
-        nodes: syncAllConfigurationTargets(nodes, edges),
+        nodes: configured,
+        saveState: configured === nodes ? ("saved" as const) : ("saving" as const),
         edges,
         groups: project.groups,
         viewport: project.viewport,
@@ -366,6 +376,7 @@ function loadInitialState() {
   }
   return {
     projectId: createId("project"),
+    saveState: "saved" as const,
     projectName: "纬线 1",
     createdAt: now,
     nodes: [],
@@ -874,7 +885,6 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   future: [],
   transactionBase: null,
   clipboard: null,
-  saveState: "saved",
   lastSavedAt: null,
   activeToolbarNodeId: null,
 
@@ -955,7 +965,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     });
     return additions.length;
   },
-  setViewport: (viewport) => set({ viewport, saveState: "saving" }),
+  setViewport: (viewport) => {
+    const current = get().viewport;
+    if (current.x === viewport.x && current.y === viewport.y && current.zoom === viewport.zoom)
+      return;
+    set({ viewport, saveState: "saving" });
+  },
   setProjectName: (projectName) =>
     set({ projectName: projectName || "纬线 1", saveState: "saving" }),
   applyAgentActions: (actions) => {
@@ -1426,6 +1441,28 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       ...(before ? { past: pushPast(state, before), future: [] } : {}),
       saveState: "saving",
     });
+  },
+  applyBatchPromptEdit: (nodeIds, spec) => {
+    if (!nodeIds.length) return [];
+    const state = get();
+    const targets = new Set(nodeIds);
+    // 整批一次撤销：beginTransaction 把当前图作为事务基线，逐节点 updateNodeData
+    // （record=false）不单独记史，commitTransaction 时整体比较并压入一条历史。
+    get().beginTransaction();
+    const changed: string[] = [];
+    try {
+      for (const node of state.nodes) {
+        if (!targets.has(node.id)) continue;
+        if (!batchPromptEditableKinds.has(node.data.kind)) continue;
+        const next = computeBatchPromptBody(node.data.body ?? "", spec);
+        if (next === null) continue;
+        get().updateNodeData(node.id, { body: next }, false);
+        changed.push(node.id);
+      }
+    } finally {
+      get().commitTransaction();
+    }
+    return changed;
   },
   setNodeMedia: (id, media, record = true) => {
     cancelServerMediaDeletion(media.id);

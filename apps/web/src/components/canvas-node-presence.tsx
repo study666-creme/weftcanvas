@@ -1,34 +1,16 @@
 import { useStoreApi } from "@xyflow/react";
-import { memo, useEffect, useSyncExternalStore } from "react";
+import { memo, startTransition, useCallback, useContext, useEffect, useState } from "react";
 
+import { CanvasEdgeRuntimeContext } from "./canvas-node-runtime-context";
 import type { WeftcanvasEdge, WeftcanvasNode } from "../types";
 
 /**
- * 带余量与滞后的节点可见集（tldraw culling + RealFlow overscan 的合体思路）。
- *
- * React Flow 的 onlyRenderVisibleElements 每帧用「精确视口矩形」线性扫描全部
- * 节点：节点一碰到视口边缘就卸载、回来就重挂，零余量、零滞后。重组件（媒体
- * 解码、20+ hooks、工具栏面板）在平移时成批重挂，正是大画布平移卡顿的主因
- * （上游长期未解：xyflow #3883/#5656/#5487）。
- *
- * 这里改为：关闭 onlyRenderVisibleElements（节点保持挂载），由本模块计算
- * 「余量可见集」并只对掉出集合的节点写 display:none——display:none 的元素
- * 不参与布局与绘制，保留挂载则意味着回视口时零重建：
- * - 命中测试用比视口四边外扩 MARGIN 的矩形，掉出余量区才隐藏；
- * - 纯平移时若当前视口仍被上次结果区域完全包含（半余量判定），直接复用
- *   上次集合，平移手势中可见集稳定不变，杜绝边缘抖动；
- * - 缩放、节点增删、尺寸变化时重算；
- * - 选中/拖拽中的节点永远可见（tldraw 的 culling 豁免规则）。
- *
- * 挂载节点数有硬顶（MAX_TRACKED），超过时退回全部可见，由 dense/overview
- * 既有降级兜底，避免极端大画布的常驻 DOM 拖垮交互。
+ * Keep the React tree, handle measurements and media identity across pans.
+ * Only paint nodes inside an overscanned viewport. The inner guard is smaller
+ * than the painted rect, so a new row arrives *before* it crosses the screen.
  */
-
-const MARGIN = 320;
-/** 挂载节点的数量硬顶；超过后退化为「全部挂载」，由既有降级兜底。 */
-const MAX_TRACKED_NODES = 400;
-/** 非手势变化的兜底重算间隔：节点增删/尺寸变化后延迟合并重算。 */
-const RECALC_DEBOUNCE_MS = 120;
+const MARGIN_PX = 224;
+const SETTLE_MS = 100;
 
 type FlowStore = ReturnType<typeof useStoreApi<WeftcanvasNode, WeftcanvasEdge>>;
 type FlowState = ReturnType<FlowStore["getState"]>;
@@ -123,193 +105,144 @@ export function nodeStaysVisible(node: PresenceCandidate, cullRect: CullRect): b
   );
 }
 
-// ---------------------------------------------------------------------------
-// presence 通知通道：按节点 id 精确订阅，只有自身可见性翻转的节点重渲染。
-// ---------------------------------------------------------------------------
+// A ref, not a React subscription per node: revealing a row should not run
+// every media, toolbar and editor hook again. Key by the flow store itself so
+// a simultaneous read-only canvas can safely have the same node ids.
+type Presence = { element: HTMLElement; reveal?: () => void };
+const elementsByStore = new WeakMap<FlowStore["getState"], Map<string, Presence>>();
 
-const presenceListeners = new Map<string, Set<() => void>>();
-
-function notifyPresence(id: string) {
-  const listeners = presenceListeners.get(id);
-  if (!listeners) return;
-  for (const listener of listeners) listener();
-}
-
-function subscribeNodePresence(id: string, listener: () => void): () => void {
-  let listeners = presenceListeners.get(id);
-  if (!listeners) {
-    listeners = new Set();
-    presenceListeners.set(id, listeners);
-  }
-  listeners.add(listener);
-  return () => {
-    const listeners = presenceListeners.get(id);
-    if (!listeners) return;
-    listeners.delete(listener);
-    if (!listeners.size) presenceListeners.delete(id);
-  };
-}
-
-function notifyMany(ids: Iterable<string>) {
-  for (const id of ids) notifyPresence(id);
-}
-
-/** 每个节点 id 的可见性；由 controller 独占写入，节点包装层只读。 */
-const nodePresence = new Map<string, boolean>();
-
-/**
- * 订阅单节点可见性。只有该节点的可见性翻转才触发重渲染，其余节点零开销。
- */
-export function useNodePresence(id: string): boolean {
-  return useSyncExternalStore(
-    (listener) => subscribeNodePresence(id, listener),
-    () => nodePresence.get(id) ?? true,
-    () => true,
+function nearViewport(state: FlowState, id: string) {
+  if (state.nodeLookup.size < 48) return true;
+  const item = state.nodeLookup.get(id);
+  if (!item || item.selected) return true;
+  const rect = visibleRect(state);
+  if (!rect) return false;
+  return nodeIntersectsRect(
+    {
+      positionAbsoluteX: item.internals.positionAbsolute.x,
+      positionAbsoluteY: item.internals.positionAbsolute.y,
+      width: item.measured.width ?? item.width ?? 400,
+      height: item.measured.height ?? item.height ?? 320,
+    },
+    expandRect(rect, MARGIN_PX / state.transform[2]),
   );
 }
 
-/** 测试入口：读单节点可见性。 */
-export function readNodePresence(id: string): boolean {
-  return nodePresence.get(id) ?? true;
+export function useNodePresenceRef(id: string, hasMedia: boolean) {
+  const { getState } = useStoreApi<WeftcanvasNode, WeftcanvasEdge>();
+  const [mediaReady, setMediaReady] = useState(() => !hasMedia || nearViewport(getState(), id));
+  const presenceRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      let elements = elementsByStore.get(getState);
+      if (!elements) {
+        elements = new Map();
+        elementsByStore.set(getState, elements);
+      }
+      if (!element) {
+        elements.delete(id);
+        return;
+      }
+      elements.set(id, { element, reveal: mediaReady ? undefined : () => setMediaReady(true) });
+    },
+    [getState, id, mediaReady],
+  );
+  return { presenceRef, mediaReady };
 }
 
-// ---------------------------------------------------------------------------
-// 可见集计算
-// ---------------------------------------------------------------------------
-
-function viewportRectInFlowCoordinates(state: FlowState): CullRect | null {
-  const { width, height, transform } = state;
+function visibleRect({ width, height, transform }: FlowState) {
   return viewportRectFromTransform(width, height, transform);
 }
 
-type ComputedPresence = {
-  cullRect: CullRect | null;
-  zoom: number;
-};
-
-function computeVisibility(store: FlowStore): ComputedPresence {
-  const state = store.getState();
-  const rect = viewportRectInFlowCoordinates(state);
-  if (!rect) return { cullRect: null, zoom: state.transform[2] };
-
-  const nodeCount = state.nodeLookup.size;
-
-  // 数量超过硬顶：退化为全部可见（清掉所有隐藏态），由 dense 降级兜底。
-  if (nodeCount > MAX_TRACKED_NODES) {
-    const restoredIds: string[] = [];
-    for (const [id, visible] of nodePresence) {
-      if (!visible) {
-        nodePresence.set(id, true);
-        restoredIds.push(id);
-      }
-    }
-    if (restoredIds.length) notifyMany(restoredIds);
-    return { cullRect: null, zoom: state.transform[2] };
-  }
-
-  const cullRect = expandRect(rect, MARGIN);
-  const changedIds: string[] = [];
-
+function reconcile(state: FlowState, elements: Map<string, Presence>, rect: CullRect) {
   for (const node of state.nodeLookup.values()) {
-    if (node.hidden) continue;
-    const visible = nodeStaysVisible(
-      {
-        selected: node.selected,
-        dragging: node.dragging,
-        measured: node.measured,
-        position: node.internals.positionAbsolute,
-      },
-      cullRect,
-    );
-    if (nodePresence.get(node.id) !== visible) {
-      nodePresence.set(node.id, visible);
-      changedIds.push(node.id);
+    const presence = elements.get(node.id);
+    if (!presence || node.hidden) continue;
+    const { element } = presence;
+    const visible =
+      !node.internals.handleBounds ||
+      nodeStaysVisible(
+        {
+          selected: node.selected,
+          dragging: node.dragging,
+          measured: node.measured,
+          position: node.internals.positionAbsolute,
+        },
+        rect,
+      );
+    if (visible) {
+      if (presence.reveal && nearViewport(state, node.id)) {
+        const reveal = presence.reveal;
+        presence.reveal = undefined;
+        startTransition(reveal);
+      }
+      if (element.hasAttribute("data-wc-node-absent"))
+        element.removeAttribute("data-wc-node-absent");
+    } else if (!element.hasAttribute("data-wc-node-absent")) {
+      element.dataset.wcNodeAbsent = "true";
     }
   }
-
-  // 清掉已删除节点的残留条目。
-  for (const id of [...nodePresence.keys()]) {
-    if (!state.nodeLookup.has(id)) {
-      nodePresence.delete(id);
-      changedIds.push(id);
-    }
-  }
-
-  if (changedIds.length) notifyMany(changedIds);
-  return { cullRect, zoom: state.transform[2] };
 }
 
-/**
- * 裁剪控制器：渲染在 ReactFlow 内部，订阅视口与节点变化并驱动可见集。
- * 不产生任何 DOM 输出。
- */
 export const CanvasNodePresence = memo(function CanvasNodePresence() {
   const store = useStoreApi<WeftcanvasNode, WeftcanvasEdge>();
+  const { live } = useContext(CanvasEdgeRuntimeContext);
 
   useEffect(() => {
-    let lastCullRect: CullRect | null = null;
-    let lastZoom = 0;
-    let frame: number | null = null;
-    let timer: number | null = null;
-    let disposed = false;
-
+    let guard: CullRect | null = null;
+    let frame = 0;
+    let timer = 0;
     const compute = () => {
-      if (disposed) return;
-      const result = computeVisibility(store);
-      lastCullRect = result.cullRect;
-      lastZoom = result.zoom;
+      frame = 0;
+      const state = store.getState();
+      const rect = visibleRect(state);
+      const elements = elementsByStore.get(store.getState);
+      if (!rect || !elements) return;
+      // Use screen pixels for overscan, not flow units. At 10% zoom a
+      // 224-unit margin would cover only 22px of a fast trackpad gesture.
+      const margin = MARGIN_PX / state.transform[2];
+      guard = expandRect(rect, margin * 0.5);
+      const overscan = expandRect(rect, margin);
+      reconcile(state, elements, overscan);
+      live?.cull(overscan);
     };
-
-    const scheduleFrame = () => {
-      if (frame !== null) return;
-      frame = window.requestAnimationFrame(() => {
-        frame = null;
-        compute();
-      });
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(compute);
     };
-
-    const scheduleDebounced = () => {
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        timer = null;
-        compute();
-      }, RECALC_DEBOUNCE_MS);
+    const settle = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(schedule, SETTLE_MS);
     };
 
     const unsubscribe = store.subscribe((next, previous) => {
-      const transformChanged =
-        next.transform[0] !== previous.transform[0] ||
-        next.transform[1] !== previous.transform[1] ||
-        next.transform[2] !== previous.transform[2];
-      if (transformChanged) {
-        const zoomUnchanged =
-          next.transform[2] === previous.transform[2] && next.transform[2] === lastZoom;
-        // 纯平移且新视口仍被上次余量矩形完全包含：可见集必然不变，跳过重算。
-        if (zoomUnchanged && lastCullRect) {
-          const rect = viewportRectInFlowCoordinates(next);
-          if (rect && rectContainsRect(lastCullRect, rect)) return;
-        }
-        scheduleFrame();
-        return;
-      }
+      // XYFlow mutates nodeLookup in place. Waiting for a new Map missed
+      // first measurement, project changes, undo and off-screen insertions.
       if (
-        next.nodeLookup !== previous.nodeLookup ||
+        next.nodesInitialized !== previous.nodesInitialized ||
         next.width !== previous.width ||
-        next.height !== previous.height
+        next.height !== previous.height ||
+        next.nodes.length !== previous.nodes.length
       ) {
-        scheduleDebounced();
+        schedule();
+      } else if (next.nodes !== previous.nodes) {
+        settle();
       }
+      if (next.transform === previous.transform) return;
+      const rect = visibleRect(next);
+      if (!guard || !rect || !rectContainsRect(guard, rect)) schedule();
+      // Zooming in shrinks the viewport inside the previous guard. Reclaim
+      // the now distant rows on settle instead of at every zoom tick.
+      if (next.transform[2] !== previous.transform[2]) settle();
     });
-
-    compute();
+    schedule();
+    // Handle bounds can arrive via an in-place update after the first frame.
+    settle();
 
     return () => {
-      disposed = true;
       unsubscribe();
-      if (frame !== null) window.cancelAnimationFrame(frame);
-      if (timer !== null) window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
     };
-  }, [store]);
+  }, [live, store]);
 
   return null;
 });

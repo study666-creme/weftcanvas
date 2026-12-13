@@ -209,7 +209,15 @@ export type AgentTheme = z.infer<typeof agentThemeSchema>;
 
 /** 配色档位。`onyx`（纯黑）已并入 `ink`（墨黑），保留字面量只为兼容旧指令，
  *  执行层会把它归一成 `ink`，新指令不要再发 `onyx`。 */
-export const agentColorSchemes = ["graphite", "ink", "onyx", "clay", "soda"] as const;
+export const agentColorSchemes = [
+  "graphite",
+  "ink",
+  "onyx",
+  "clay",
+  "soda",
+  "iris",
+  "orbit",
+] as const;
 export const agentColorSchemeSchema = z.enum(agentColorSchemes);
 export type AgentColorScheme = z.infer<typeof agentColorSchemeSchema>;
 

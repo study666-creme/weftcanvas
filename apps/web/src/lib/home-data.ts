@@ -161,6 +161,8 @@ export type WorkbenchJobLike = {
     | { kind: "text" }
     | {
         kind: "image" | "video" | "audio";
+        /** 产物 id；服务端历史里是 `artifact:<jobId>:<index>`，用来兼容旧的隐藏键。 */
+        id?: string;
         mediaId: string;
         name: string;
         mimeType: string;
@@ -176,6 +178,7 @@ export type WorkbenchJobLike = {
 export function worksFromWorkbenchJobs(
   jobs: readonly WorkbenchJobLike[],
   hiddenArtifactKeys: ReadonlySet<string> = new Set(),
+  deletedMediaIds: ReadonlySet<string> = new Set(),
 ): HomeWork[] {
   const works: HomeWork[] = [];
   for (const job of jobs) {
@@ -187,7 +190,11 @@ export function worksFromWorkbenchJobs(
         : "";
     for (const artifact of job.artifacts) {
       if (artifact.kind === "text") continue;
+      // 旧实现按 artifact.id 写隐藏键，首页与墓碑按 mediaId 过滤：两边都认，
+      // 否则「在快速生成删过」的产物会在首页原样复活。
+      if (deletedMediaIds.has(artifact.mediaId)) continue;
       if (hiddenArtifactKeys.has(`${job.id}:${artifact.mediaId}`)) continue;
+      if (artifact.id && hiddenArtifactKeys.has(`${job.id}:${artifact.id}`)) continue;
       works.push({
         key: artifact.mediaId,
         kind: artifact.kind,
@@ -224,10 +231,15 @@ export type LibraryItemLike = {
 };
 
 /** 资产库里由生成落库的媒体（source=canvas）→ 作品；用于补齐不在任何项目里的产物。 */
-export function worksFromLibraryItems(items: readonly LibraryItemLike[]): HomeWork[] {
+export function worksFromLibraryItems(
+  items: readonly LibraryItemLike[],
+  deletedMediaIds: ReadonlySet<string> = new Set(),
+): HomeWork[] {
   const works: HomeWork[] = [];
   for (const item of items) {
     if (item.source !== "canvas" || !item.media) continue;
+    // 已删除的媒体不能在资产库视图里复活（墓碑由首页/快速生成的删除动作落盘）。
+    if (deletedMediaIds.has(item.media.id)) continue;
     const kind = mediaKindOf(item.media);
     if (!kind) continue;
     works.push({

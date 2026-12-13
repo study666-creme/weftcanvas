@@ -26,6 +26,8 @@ Weftcanvas 是**独立实现（clean-room re-implementation）**：代码在本�
 本仓库以 **MIT License** 发布（全文见 [`LICENSE`](LICENSE)）：可自由使用、
 修改、再分发与闭源商用，只需保留版权声明与许可声明。
 
+本项目原创的登录短片、首帧、演示工程与封面一并随仓库授权。依赖、字体及其他第三方素材仍遵循各自许可，见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+
 ## 第三方依赖
 
 运行时核心依赖均为宽松许可（React、Vite、Hono、three.js、Zod 等）。完整的依赖与

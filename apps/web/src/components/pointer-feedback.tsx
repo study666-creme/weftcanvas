@@ -1,16 +1,6 @@
 import { useEffect, useRef } from "react";
 
-/**
- * 指针反馈。
- *
- * 这里刻意不再自绘光标。之前的做法是隐藏系统光标、用一个 DOM 元素逐帧跟随，
- * 无论怎么优化（去掉滤镜、把写入挪进事件回调）都至少慢一帧，而人眼对"光标不
- * 跟手"极其敏感，观感就是发黏、延迟高。
- *
- * 现在保留原生光标（硬件合成，零延迟），只在指针**进入可交互元素**和**按下**
- * 的瞬间，于该点放一个一次性扩散环。它不跟随、不逐帧更新，所以既给出"这个东
- * 西可以点"的设计感反馈，又不可能产生延迟。
- */
+/** A single short, non-interactive pulse. AppCursor owns pointer rendering. */
 const INTERACTIVE_SELECTOR = [
   "button",
   "a[href]",
@@ -36,20 +26,30 @@ export function PointerFeedback() {
   useEffect(() => {
     const ring = ringRef.current;
     if (!ring) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const preference = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 
     let lastTarget: Element | null = null;
     let hideFrame: number | null = null;
 
-    // 变体名即 CSS 类名：样式表认的是 .is-enter / .is-press，
-    // 之前传 "enter" 导致扩散环从来没被触发过。
+    const stroke = ring.firstElementChild;
+    let ripple: Animation | undefined;
     const pulse = (x: number, y: number, variant: "is-enter" | "is-press") => {
+      if (preference?.matches) return;
       if (hideFrame !== null) window.clearTimeout(hideFrame);
-      ring.classList.remove("is-enter", "is-press");
-      // 重启动画需要一次强制回流；这里每帧最多一次，且只在悬停切换时发生。
-      void ring.offsetWidth;
+      // A forced layout here also flushed any pending node/toolbar changes.
+      // Restart just this one compositor animation, with no geometry reads.
+      ripple?.cancel();
+      const pressed = variant === "is-press";
+      ring.classList.toggle("is-enter", !pressed);
+      ring.classList.toggle("is-press", pressed);
       ring.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-      ring.classList.add(variant);
+      ripple = stroke?.animate(
+        [
+          { opacity: pressed ? 0.78 : 0.5, transform: pressed ? "scale(.34)" : "scale(.55)" },
+          { opacity: 0, transform: pressed ? "scale(1.5)" : "scale(1.18)" },
+        ],
+        { duration: pressed ? 260 : RING_DURATION_MS, easing: "cubic-bezier(.22,.8,.3,1)" },
+      );
       hideFrame = window.setTimeout(() => {
         ring.classList.remove("is-enter", "is-press");
         hideFrame = null;
@@ -57,10 +57,12 @@ export function PointerFeedback() {
     };
 
     const over = (event: PointerEvent) => {
+      if (event.buttons) return;
       const target =
         event.target instanceof Element ? event.target.closest(INTERACTIVE_SELECTOR) : null;
-      if (!target || target === lastTarget) return;
+      if (target === lastTarget) return;
       lastTarget = target;
+      if (!target) return;
       pulse(event.clientX, event.clientY, "is-enter");
     };
 
@@ -76,12 +78,13 @@ export function PointerFeedback() {
     };
 
     window.addEventListener("pointerover", over, { passive: true });
-    window.addEventListener("pointerdown", down, { passive: true });
+    window.addEventListener("pointerdown", down, { passive: true, capture: true });
     document.addEventListener("mouseleave", leave, { passive: true });
     return () => {
       window.removeEventListener("pointerover", over);
-      window.removeEventListener("pointerdown", down);
+      window.removeEventListener("pointerdown", down, true);
       document.removeEventListener("mouseleave", leave);
+      ripple?.cancel();
       if (hideFrame !== null) window.clearTimeout(hideFrame);
     };
   }, []);

@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 
+import { seedStarterCanvas } from "./starter-canvas.fixture";
+
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.clear());
+  await seedStarterCanvas(page);
   await page.route("**/api/v1/auth/session", (route) =>
     route.fulfill({ json: { ok: true, data: null } }),
   );
@@ -152,9 +154,14 @@ test("configuration node owns and synchronizes connected generation settings", a
   await configNode.locator(".wc-node-drag-strip").click();
   const configPanel = page.getByLabel("配置节点参数");
   await expect(configPanel).toBeVisible();
-  await expect(configPanel.locator("[data-generation-model-select]")).toHaveValue(
-    "image-model-test",
-  );
+  await expect(configPanel.locator(".wc-cat-select-value")).toHaveText("sd2-431-720p-fast");
+  // Automatic model defaults no longer resize a blank connected node. Choose
+  // a square explicitly before exercising square -> landscape propagation.
+  await configPanel.getByRole("button", { name: "画面比例" }).click();
+  await page
+    .getByRole("listbox", { name: "画面比例" })
+    .getByRole("option", { name: "1:1", exact: true })
+    .click();
   await expect
     .poll(() => nodeGeometry(imageNode).then(({ width, height }) => width / height))
     .toBeCloseTo(1, 2);
@@ -183,11 +190,8 @@ test("configuration node owns and synchronizes connected generation settings", a
   await imageNode.locator(".wc-node-drag-strip").click();
   const creationPanel = page.getByLabel("图片节点创作设置");
   await expect(creationPanel).toContainText("由配置节点同步");
-  await expect(creationPanel.locator("[data-generation-model-select]")).toHaveValue(
-    "image-model-test",
-  );
   const compactModelLabel = creationPanel.locator(
-    ".wc-generation-model-control .wc-canvas-select-label",
+    ".wc-generation-model-control .wc-cat-select-value",
   );
   await expect(compactModelLabel).toHaveText("sd2-431-720p-fast");
   await expect(compactModelLabel).toHaveAttribute("title", "sd2-431-720p-fast");
@@ -242,20 +246,14 @@ test("configuration model price follows selected parameters", async ({ page }) =
   await configNode.locator(".wc-node-drag-strip").click();
   const configPanel = page.getByLabel("配置节点参数");
   await configPanel.locator(".wc-config-modality button").nth(1).click();
-  await expect(configPanel.locator("[data-generation-model-select]")).toHaveValue(
-    "video-model-test",
-  );
+  await expect(configPanel.locator(".wc-cat-select-value")).toHaveText("video 模型");
 
-  const selectedModel = configPanel.locator(".wc-generation-model-picker").first();
-  await expect(
-    selectedModel.locator(".wc-canvas-select-trigger .wc-canvas-select-meta"),
-  ).toHaveText("200 积分");
+  const selectedModel = configPanel.locator(".wc-cat-select-trigger").first();
+  await expect(selectedModel.locator(".wc-cat-select-meta")).toHaveText("200 积分/条");
 
   await configPanel.getByRole("button", { name: "时长（秒）" }).click();
   const durationMenu = page.getByRole("listbox", { name: "时长（秒）" });
   await durationMenu.getByRole("option", { name: "10 秒", exact: true }).click();
 
-  await expect(
-    selectedModel.locator(".wc-canvas-select-trigger .wc-canvas-select-meta"),
-  ).toHaveText("400 积分");
+  await expect(selectedModel.locator(".wc-cat-select-meta")).toHaveText("400 积分/条");
 });

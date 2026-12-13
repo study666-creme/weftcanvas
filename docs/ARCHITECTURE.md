@@ -1,115 +1,36 @@
-# Architecture Boundary
+# 自托管架构
 
-## Official production entry point
-
-The only official production entry point is:
-
-托管站点域名（部署侧配置）
-
-Vercel deployment URLs, legacy aliases, and local development URLs are not
-production links. The browser and API are exposed through the same-origin
-`/api` path behind this entry point.
-
-## Product split
-
-Canvas Next is a private monorepo containing several independently deployable
-runtimes. The Agent is part of the product but remains isolated from browser
-state and secrets.
+Weftcanvas 的画布可以只运行在浏览器。账号、共享服务和后端生成是独立能力，按需开启。
 
 ```text
-Browser Canvas
-  -> Canvas API (product boundary and same-origin session)
-     -> Prompt Hub (identity, membership, shared credits, hosted generation)
-        -> NewAPI or another configured model provider
-  -> Canvas Agent (private prompts and orchestration, through the API)
+Browser (React + XYFlow)
+  ├─ localStorage: 项目、配色与 BYOK 配置
+  ├─ IndexedDB: 本地媒体和预览
+  ├─ BYOK: 浏览器 → 用户配置的上游
+  └─ 可选同源 /api: Canvas API → PostgreSQL 和媒体卷
+       ├─ 可选 worker: 持久化任务 → 自托管者配置的上游
+       └─ 可选 Agent: 连接器、权限检查和版本化画布操作
 ```
 
-The official hosted product has one account and credit authority: Prompt Hub.
-The Canvas API owns Canvas-specific validation, projects, media, Agent access,
-and public contracts, but it does not own or mirror a second writable balance.
+| 模块                   | 职责                                                                    |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `apps/web`             | 工作室入口、直出、无限画布、素材、备份、可选云同步。                    |
+| `apps/api`             | HTTP 边界、原生账号、云项目、媒体、模型目录、任务、作品发布与运营后台。 |
+| `apps/worker`          | PostgreSQL 队列、租约与 fencing、媒体处理及已配置的生成执行。           |
+| `apps/agent`           | 可选的 Agent 运行时与本地工具接入。                                     |
+| `packages/contracts`   | API、项目快照、命令与事件的版本化校验。                                 |
+| `packages/canvas-core` | 独立于界面的画布核心类型与契约。                                        |
+| `packages/plugin-sdk`  | 插件元数据与开发约定。                                                  |
 
-## Monorepo layout
+## 渲染和数据所有权
 
-```text
-apps/web       Browser product and local-first canvas runtime
-apps/api       Product API; sessions, media, catalog, quote, and PostgreSQL adapters
-apps/agent     Private Agent runtime
-apps/worker    Durable leased generation and media-processing runtime
-packages/contracts      Versioned commands, events, and API schemas
-packages/canvas-core    Framework-independent canvas domain model
-packages/ui             Product UI components and tokens
-packages/motion         Motion primitives and interaction feedback
-```
+主题是界面偏好，不属于图结构。视口、节点与连线快照按项目保存；预览媒体、当前选择和光效分别处理。XYFlow 保持鼠标与触屏手势；只对附近连线和可见预览做高频更新。本地写入避开连续手势阶段；离开项目时保留最新有效快照。
 
-## Canvas responsibilities
+本地媒体可以被项目副本引用。完整备份包含可达的本地媒体，导入时校验并建立新项目；需要云同步或公开分享时，用户会进入对应的授权路径。私有项目媒体受项目与账号边界保护；公开作品使用另行验证的快照与发布记录，不复用私有媒体 URL。
 
-- Infinite viewport, selection, nodes, connections, groups, and shortcuts.
-- Image, video, audio, text, and director-stage presentation.
-- Local-first editing with optional account-scoped cloud synchronization.
-- Generation job submission, durable status, recovery, and validated media.
-- A generic, versioned Agent client with no private prompts or credentials.
+## 接入边界
 
-The current browser keeps an indexed library of editable projects in local
-storage. Each project has an independent graph, viewport, groups, generation
-bindings, and undo history while it is active. Project switching persists the
-current snapshot before replacing runtime state. Local media remains in
-IndexedDB and may be referenced by more than one duplicated project.
-
-A node may persist a public model id, public parameter values, quote-related
-output limits, and the latest public job version. When a submitted job needs a
-local reference, authenticated upload records only an owner-scoped media id.
-Generated media is rendered from the protected same-origin media route.
-
-## Private Agent responsibilities
-
-- Planning, tool orchestration, retrieval, and quality review.
-- Private prompts, distilled knowledge, source metadata, and evaluation data.
-- Canvas-specific quotas, abuse controls, and Agent audit logs. Shared account,
-  membership, and billing authority remain in Prompt Hub.
-- Model credentials and provider-specific behavior.
-
-## Non-negotiable boundaries
-
-- Browser code cannot import Agent runtime or server-only packages.
-- Agent code cannot read or mutate React state, DOM nodes, or client stores.
-- Agent canvas changes use versioned commands with validation and audit logs.
-- Runtime communication uses documented HTTPS, SSE, WebSocket, or queue events.
-- Browser sessions use short-lived credentials; model keys never reach clients.
-- Canvas remains usable without the official Agent service.
-- Identity, wallet, storage, and model catalogs are provider interfaces.
-- The official deployment configures the Prompt Hub adapter for identity,
-  membership, wallet operations, card access, and hosted generation.
-- Prompt Hub is the only writable shared-credit ledger. Canvas must not copy,
-  reconcile, or independently mutate a product balance.
-- NewAPI and other model providers are downstream generation infrastructure,
-  reached through Prompt Hub in the official deployment.
-- Native identity, wallet, and generation adapters are allowed only in
-  isolated development, tests, or an explicitly self-hosted deployment. They
-  are not a fallback for hosted production.
-- No Weftcanvas credential, private model mapping, or provider response is shipped
-  to the browser.
-- Catalog snapshots containing private routing ids remain in ignored server
-  storage. Browser responses are reconstructed from reviewed public contracts.
-- Generation state transitions are server-owned. Authenticated job routes use
-  database request windows, transactional active-task limits, and versioned SSE;
-  the API still never constructs a generation client.
-- Browser task observation prefers SSE, falls back to bounded snapshot polling,
-  and recovers the newest task per node after an authenticated refresh. Closing
-  a panel never changes task state.
-- S3-compatible storage maps private logical references to HMAC-derived physical
-  keys. Browser uploads land in a quarantined namespace and become readable only
-  after server inspection and database publication.
-- Execution routes and credentials remain server-only. A job freezes its route
-  versions at reservation and stores only an opaque staged-result reference.
-
-## Deployment profiles
-
-| Profile         | Identity and credits          | Generation                           | Intended use                              |
-| --------------- | ----------------------------- | ------------------------------------ | ----------------------------------------- |
-| Official hosted | Prompt Hub, one shared ledger | Canvas API -> Prompt Hub -> provider | 托管站点域名（部署侧配置）                |
-| Isolated native | Canvas-local adapters         | Native worker/provider adapter       | Development, tests, explicit self-hosting |
-
-Selecting the isolated profile is an explicit deployment decision. The hosted
-profile must fail closed when Prompt Hub credentials or connectivity required
-for identity and charging are unavailable; it must not silently create or use
-a local balance.
+- [BYOK](CONNECTING-RELAYS.md) 的 Key 只发往浏览器配置的上游；API 后端的密钥由自托管者在服务器管理。
+- [自托管身份](IDENTITY-AND-WALLET.md) 以本站的稳定账号 ID 保证数据隔离。托管实例的共享钱包、会员与私有模型逻辑不是公共实现依赖。
+- [生成任务](GENERATION-JOBS.md) 和 [上游契约](UPSTREAM-CONTRACT.md) 说明持久化执行和目录声明。目录可读不等于执行可用。
+- [Agent 连接器](AGENT-CONNECTORS.md) 与 [插件 SDK](../packages/plugin-sdk/README.md) 不需要浏览器持有服务端凭据。不要将不受信任的插件当作隔离的执行环境。

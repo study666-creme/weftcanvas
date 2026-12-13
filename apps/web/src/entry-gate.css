@@ -1651,16 +1651,13 @@
   grid-column: span 2;
 }
 
-.wc-entry-work-sheen {
+.wc-entry-work-image {
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(80% 90% at 20% 0%, var(--entry-w14) 0%, transparent 55%),
-    radial-gradient(60% 70% at 90% 100%, rgb(0 0 0 / 26%) 0%, transparent 60%);
-  opacity: 0.9;
-  transition:
-    opacity 300ms ease,
-    transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .wc-entry-work:hover {
@@ -1669,9 +1666,15 @@
   transform: translateY(-3px);
 }
 
-.wc-entry-work:hover .wc-entry-work-sheen {
-  opacity: 1;
-  transform: scale(1.06);
+.wc-entry-work:is(:hover, :focus-visible) .wc-entry-work-image {
+  transform: scale(1.035);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wc-entry-work,
+  .wc-entry-work-image {
+    transition: none;
+  }
 }
 
 .wc-entry-work-overlay {
@@ -1691,9 +1694,8 @@
   border: 1px solid var(--entry-w18);
   border-radius: 999px;
   color: #d6dad8;
-  background: rgb(10 12 14 / 5%);
+  background: rgb(10 12 14 / 65%);
   font-size: 10px;
-  backdrop-filter: blur(6px);
 }
 
 .wc-entry-work-prompt {
@@ -2474,33 +2476,6 @@
   object-fit: contain;
 }
 
-/* 单列不放「示例预览」那行说明：徽标已经标了「示例」，省下一行让作品更高。
-   没有作品可放时才留它（音频页没有示例图，这行说明是右侧唯一的引导）。 */
-.wc-direct-result-gallery[data-result-layout="1"]:has(.wc-direct-result-tile)
-  .wc-direct-sample-note {
-  display: none;
-}
-
-.wc-direct-result-gallery[data-result-layout="1"] .wc-direct-sample-note {
-  padding: 20px 12px;
-}
-
-/* 示例结果按自己声明的画幅展示（1:1 / 16:9 / 9:16 / 4:3 …）：盒子同时受
-   宽高约束，竖图缩到高度上限内居中，不会把按钮顶出屏幕。 */
-.wc-direct-result-gallery[data-result-layout="1"] .wc-direct-result-media[data-sample-ratio] {
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: var(--wc-single-media-max);
-  margin-inline: auto;
-}
-
-.wc-direct-result-gallery[data-result-layout="1"] .wc-direct-result-media[data-sample-ratio] > img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
 /* 提示词 + 操作收成图片下方一行：不再是一条横贯面板的按钮栏，也不垫底色、不画分割线。 */
 .wc-direct-result-gallery[data-result-layout="1"] .wc-direct-result-body {
   flex-direction: row;
@@ -2674,6 +2649,15 @@
 .wc-direct-result-loading svg {
   width: 16px;
   height: 16px;
+}
+
+/* 副标题：说清「等的是文件，不是还没出图」。 */
+.wc-direct-result-loading .wc-direct-result-loading-hint {
+  max-width: 190px;
+  color: var(--wc-text-tertiary);
+  font-size: 9px;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .wc-direct-result-loading.is-error {
@@ -2941,6 +2925,23 @@
 .wc-direct-generating-copy small {
   color: var(--entry-muted);
   font-size: 11px;
+}
+
+/* 已是同一进度很久：动效不再假装在推进，只留一条诚实的说明。 */
+.wc-direct-generating.is-stalled .wc-direct-generating-shine {
+  animation: none;
+  opacity: 0.3;
+}
+
+.wc-direct-generating-copy .wc-direct-generating-hint {
+  max-width: 220px;
+  color: var(--entry-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.wc-direct-generating.is-embedded .wc-direct-generating-copy .wc-direct-generating-hint {
+  font-size: 9px;
 }
 
 .wc-direct-generating-bar {
@@ -4844,29 +4845,6 @@
   line-height: 1.7;
 }
 
-/* 示例结果画廊：与真实 result-gallery 同布局（height:100% + align-content:start，
-   顶部对齐、超出滚动），仅多一条说明行，避免被面板垂直居中而上方留白。 */
-.wc-direct-sample-note {
-  grid-column: 1 / -1;
-  margin: 0 0 2px;
-  color: var(--entry-faint);
-  font-size: 11px;
-  line-height: 1.6;
-}
-
-.wc-direct-sample-badge {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  z-index: 1;
-  padding: 2px 7px;
-  border-radius: 6px;
-  color: #f2f4f0;
-  background: rgb(0 0 0 / 55%);
-  font-size: 10px;
-  letter-spacing: 0.04em;
-}
-
 .wc-direct-progress {
   display: grid;
   width: min(250px, calc(100% - 46px));
@@ -5738,4 +5716,47 @@
 
 .wc-app[data-theme="light"] .wc-direct-material-error {
   color: #a8473c;
+}
+
+/* 商标色 = 品牌色与正文色混合：浅色主题（深正文）自动压深，深色主题自动提亮，
+   同一份品牌色两边都能看清，不必为深浅主题各维护一套色值。 */
+.wc-vendor-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  inline-size: var(--wc-vendor-size, 16px);
+  block-size: var(--wc-vendor-size, 16px);
+  align-items: center;
+  justify-content: center;
+  color: color-mix(in srgb, var(--wc-vendor-brand, var(--wc-text-secondary)) 88%, var(--wc-text));
+}
+
+.wc-vendor-icon > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 自有 API / 其他没有商标，用同尺寸的线性图标兜底，视觉重量不至于突然塌下去。 */
+.wc-vendor-icon-fallback {
+  width: 88%;
+  height: 88%;
+}
+
+/* 选项行：22px 品牌方底 + 14px 字形，扫列表时像一排 app 图标，比首字母方块好认。 */
+.wc-vendor-icon--tile {
+  box-sizing: border-box;
+  inline-size: calc(var(--wc-vendor-size, 16px) + 8px);
+  block-size: calc(var(--wc-vendor-size, 16px) + 8px);
+  padding: 4px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--wc-vendor-brand) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wc-vendor-brand) 20%, transparent);
+}
+
+/* --- 模型选项行 ----------------------------------------------------------- */
+
+/* 选项行第一列是厂商官方 mark（22px 品牌方底 + 14px 字形）：扫列表时像一排
+   app 图标，认形状比读 "GPT / GM" 这种字母章快。 */
+.wc-cat-select-options > button:has(> .wc-vendor-icon) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
 }

@@ -13,14 +13,15 @@ export function useInViewport<T extends Element>(
       observerRef.current.disconnect();
       observerRef.current = null;
     }
-    if (!element || typeof IntersectionObserver === "undefined") {
+    if (!element) return;
+    if (typeof IntersectionObserver === "undefined") {
       setInViewport(true);
       return;
     }
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
-        if (!entry) return;
+        if (!entry || observer !== observerRef.current) return;
         setInViewport(entry.isIntersecting);
         if (entry.isIntersecting && optionsRef.current.once) observer.disconnect();
       },

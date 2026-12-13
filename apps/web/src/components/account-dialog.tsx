@@ -55,7 +55,7 @@ import {
 
 type CreditGrantMode = "daily" | "bundle";
 type AccountView = "membership" | "tasks" | "wallet";
-type MembershipTier = "lite" | "basic" | "standard" | "pro";
+type MembershipTier = "lite" | "basic" | "standard" | "pro" | "super";
 
 /**
  * 会员档位卡文案。
@@ -63,8 +63,8 @@ type MembershipTier = "lite" | "basic" | "standard" | "pro";
  * 积分口径的权威在 Prompt Hub：`server/src/lib/membership-pricing.ts`
  * （价格表 + 基础倍率 0.6 / 0.5 + 活动加赠倍数），实发数由
  * `server/src/lib/membership-credits.ts` 推导。这里是展示副本，数字必须与实发一致：
- * 原价 每日 12 / 24 / 62 / 126，一次性 645 / 1595 / 3195；
- * 当前活动加赠一倍后 每日 24 / 48 / 124 / 252，一次性 1290 / 3190 / 6390。
+ * 原价 每日 12 / 24 / 62 / 126 / 1000，一次性 645 / 1595 / 3195 / 25000；
+ * 当前活动加赠一倍后 每日 24 / 48 / 124 / 252 / 2000，一次性 1290 / 3190 / 6390 / 50000。
  * 结束活动（加赠倍数改回 1）时，同步改这几行文案，否则会出现「买之前写 48、到账 24」。
  */
 const MEMBERSHIP_PLANS: Array<{
@@ -112,6 +112,17 @@ const MEMBERSHIP_PLANS: Array<{
       { label: "自定义 API" },
       { label: "多人协作（最多 5 人）", preview: true },
       { label: "300MB + 30GB 云存储" },
+    ],
+  },
+  {
+    tier: "super",
+    name: "超级会员",
+    caption: "最高档 · 原价 ¥1000 半价",
+    features: [
+      { label: "每日 2000 积分或一次性 50000 积分" },
+      { label: "300MB + 100GB 云存储" },
+      { label: "超级会员专属生图队列" },
+      { label: "无限置顶 · 可另建 6 个卡片库" },
     ],
   },
 ];
@@ -183,6 +194,7 @@ function membershipLabel(tier: string | null) {
     basic: "基础会员",
     standard: "标准会员",
     pro: "专业会员",
+    super: "超级会员",
     premium: "高级会员",
     plus: "Plus 会员",
   };
@@ -192,7 +204,7 @@ function membershipLabel(tier: string | null) {
 /** 档位 → CSS 类名。档位色（翡翠/蓝宝石/紫水晶/金）的钩子，样式见 wallet-premium.css。
     历史档位（premium/plus 等）与未识别档位统一走 is-member（标准金）。 */
 function tierClass(tier: string) {
-  const known = ["lite", "basic", "standard", "pro"];
+  const known = ["lite", "basic", "standard", "pro", "super"];
   const normalized = tier.toLowerCase();
   return known.includes(normalized) ? `is-${normalized}` : "is-member";
 }

@@ -1,0 +1,500 @@
+/* 星轨 / Orbit. Nine independent slots. The materials use solid surfaces:
+   no live backdrop filter, moving gradient or viewport-sized animation. */
+:root {
+  --orbit-ice: #9fdaf8;
+  --orbit-light: #fff3ce;
+  --orbit-rail: #7295ac;
+  --orbit-shadow: 0 1px 2px #01081138, 0 10px 24px -12px #000b18a6;
+  --orbit-ease: cubic-bezier(0.19, 0.85, 0.26, 1);
+}
+:root[data-theme="light"] {
+  --orbit-ice: #146488;
+  --orbit-light: #935617;
+  --orbit-rail: #618198;
+  --orbit-shadow: 0 1px 2px #0f223810, 0 9px 24px -12px #163a533d;
+}
+
+/* 星图 — the outer rings are registration guides, not ambient motion. */
+.wc-flow-shell[data-canvas-background="orbit"]::before,
+.wc-flow-shell[data-canvas-background="orbit"] > .react-flow::before {
+  display: none;
+}
+.wc-flow-shell[data-canvas-background="orbit"],
+.wc-flow-shell[data-canvas-background="orbit"] > .react-flow {
+  background: var(--wc-background-canvas);
+  box-shadow: none;
+}
+.wc-orbit-chart {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+  color: #90bdd9;
+  background: radial-gradient(
+    ellipse 90% 95% at 48% 34%,
+    color-mix(in srgb, var(--wc-canvas) 86%, #38567a),
+    var(--wc-background-canvas) 82%
+  );
+}
+.wc-orbit-chart svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  opacity: 0.135;
+}
+.wc-orbit-chart-marks {
+  fill: var(--orbit-light);
+  stroke-width: 2;
+}
+.wc-orbit-stars {
+  position: absolute;
+  inset: 0 -384px -384px 0;
+  background: url("./orbit-starmap.svg") repeat;
+  opacity: 0.63;
+}
+:root[data-theme="light"] .wc-orbit-chart {
+  color: #244f72;
+  background: radial-gradient(ellipse at 45% 44%, #ffffff87, transparent 83%), var(--wc-canvas);
+}
+:root[data-theme="light"] .wc-orbit-stars {
+  opacity: 0.84;
+}
+
+/* 舷窗 — slender, solid instruments with a subtle top edge. */
+:root[data-chrome-style="orbit"] .wc-workspace {
+  --wc-chrome-surface: var(--wc-surface-raised);
+  --wc-chrome-surface-muted: var(--wc-surface);
+  --wc-chrome-inset: var(--wc-surface-muted);
+  --wc-chrome-border: var(--wc-border);
+  --wc-chrome-hairline: var(--wc-border-strong);
+  --wc-chrome-shadow: var(--orbit-shadow);
+}
+:root[data-chrome-style="orbit"]
+  :is(
+    .wc-project-console,
+    .wc-topbar-actions,
+    .wc-create-rail,
+    .wc-edit-dock,
+    .wc-zoom-control,
+    .wc-node-action-toolbar,
+    .wc-node-prompt-composer,
+    .wc-node-configuration-composer,
+    .wc-selection-toolbar,
+    .wc-context-menu,
+    .wc-connection-create-menu,
+    .wc-create-rail-popover,
+    .wc-appearance-toolbar
+  ) {
+  border: 1px solid color-mix(in srgb, var(--orbit-rail) 38%, var(--wc-border));
+  border-radius: 9px;
+  color: var(--wc-text);
+  background: var(--wc-surface-raised);
+  box-shadow:
+    inset 0 1px 0 #e3f6ff12,
+    var(--orbit-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root[data-chrome-style="orbit"] .wc-generation-panel.wc-generation-panel--embedded {
+  border: 0;
+  border-top: 1px solid var(--wc-border);
+  border-radius: 0 0 8px 8px;
+  box-shadow: none;
+  background: var(--wc-surface);
+}
+:root[data-chrome-style="orbit"] .wc-node-prompt-composer:focus-within {
+  border-color: var(--orbit-rail);
+}
+:root[data-chrome-style="orbit"]
+  :is(
+    .wc-project-console,
+    .wc-topbar-actions,
+    .wc-create-rail,
+    .wc-edit-dock,
+    .wc-zoom-control,
+    .wc-node-action-toolbar
+  )
+  button:not(.wc-resource-toggle, .wc-edit-dock-main, .wc-account-chip) {
+  border-radius: 6px;
+}
+:root[data-chrome-style="orbit"]
+  :is(.wc-workspace .wc-create-rail-plus, .wc-generation-submit:not(:disabled)) {
+  color: #10212f;
+  background: #c0e6fc;
+  border-color: #dbf4ff;
+  box-shadow: inset 0 -2px 0 #4387a84a;
+}
+:root[data-chrome-style="orbit"][data-theme="light"]
+  :is(.wc-workspace .wc-create-rail-plus, .wc-generation-submit:not(:disabled)) {
+  color: white;
+  background: #194464;
+  border-color: #194464;
+}
+
+/* 取景 — pair the two cut corners with an aperture mark above the preview.
+   Light comes from the frame, never a filter on the user's actual image. */
+:root[data-node-style="orbit"] .wc-node-wrap {
+  --frame-ink: var(--orbit-ice);
+  --frame-radius: 9px 18px;
+}
+:root[data-node-style="orbit"] .wc-node-wrap--text {
+  --frame-ink: var(--orbit-light);
+}
+:root[data-node-style="orbit"] .wc-node-wrap--video {
+  --frame-ink: #9eddd4;
+}
+:root[data-node-style="orbit"] .wc-node-wrap--audio {
+  --frame-ink: #f0bba6;
+}
+:root[data-theme="light"][data-node-style="orbit"] .wc-node-wrap--video {
+  --frame-ink: #14665d;
+}
+:root[data-theme="light"][data-node-style="orbit"] .wc-node-wrap--audio {
+  --frame-ink: #984d32;
+}
+:root[data-node-style="orbit"] .wc-node-wrap[data-node-status="error"] {
+  --frame-ink: var(--wc-danger);
+}
+:root[data-node-style="orbit"] .wc-node-wrap .wc-node-surface {
+  border: 1px solid color-mix(in srgb, var(--frame-ink) 22%, var(--wc-border));
+  border-radius: var(--frame-radius);
+  corner-shape: round bevel;
+  background: var(--wc-surface);
+  box-shadow:
+    inset 0 1px 0 #b9d8ef14,
+    var(--orbit-shadow);
+  transform: none;
+}
+:root[data-node-style="orbit"]
+  .wc-node-surface
+  :is(.wc-node-media-body, .wc-node-media-frame, .wc-media-empty, .wc-node-video-player) {
+  border-radius: 0;
+}
+:root[data-node-style="orbit"] .wc-node-wrap .wc-node-type-label {
+  top: -26px;
+  font-weight: 570;
+  color: var(--wc-text-secondary);
+  gap: 7px;
+  font-size: 13px;
+}
+:root[data-node-style="orbit"] .wc-node-wrap .wc-node-type-label svg {
+  padding: 0;
+  width: 15px;
+  height: 15px;
+  border: 0;
+  color: var(--frame-ink);
+  background: none;
+}
+:root[data-node-style="orbit"] .wc-node-type-label:not(.is-renaming)::after {
+  content: "";
+  width: 10px;
+  height: 6px;
+  opacity: 0.56;
+  background: repeating-linear-gradient(90deg, var(--frame-ink) 0 1px, transparent 1px 4px);
+  transform: skew(-24deg);
+}
+:root[data-node-style="orbit"] .react-flow__node-weftcanvas:hover:not(.selected) .wc-node-surface {
+  border-color: var(--frame-ink);
+  box-shadow: var(--orbit-shadow);
+}
+:root[data-node-style="orbit"] .react-flow__node-weftcanvas.selected .wc-node-surface,
+:root[data-node-style="orbit"]
+  .react-flow__node-weftcanvas.is-connection-drop-target
+  .wc-node-surface {
+  border-color: var(--frame-ink);
+  box-shadow:
+    0 0 0 2px var(--wc-canvas),
+    0 0 0 3px var(--frame-ink),
+    var(--orbit-shadow);
+}
+:root[data-node-style="orbit"] .react-flow__node-weftcanvas.selected .wc-node-type-label {
+  color: var(--frame-ink);
+}
+:root[data-node-style="orbit"] .react-flow__node-weftcanvas.selected::after {
+  content: none;
+}
+:root[data-node-style="orbit"] .react-flow__node-weftcanvas.selected .wc-node-wrap::after {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  inset: -7px;
+  pointer-events: none;
+  background:
+    linear-gradient(currentColor 0 0) top left / 17px 2px no-repeat,
+    linear-gradient(currentColor 0 0) top left / 2px 17px no-repeat,
+    linear-gradient(currentColor 0 0) bottom right / 17px 2px no-repeat,
+    linear-gradient(currentColor 0 0) bottom right / 2px 17px no-repeat;
+  color: var(--frame-ink);
+  animation: wc-orbit-lock 210ms var(--orbit-ease) backwards;
+}
+@keyframes wc-orbit-lock {
+  from {
+    opacity: 0;
+    transform: scale(1.045);
+  }
+}
+:root[data-node-style="orbit"]
+  .wc-workspace:is(.is-dense, .is-overview-zoom)
+  .react-flow__node:not(.selected)
+  .wc-node-surface {
+  box-shadow: none;
+}
+:root[data-node-style="orbit"]
+  .wc-workspace
+  .wc-media-empty--passive:not(.wc-media-empty--error)
+  svg {
+  padding: 8px;
+  width: 42px;
+  height: 42px;
+  color: var(--frame-ink);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--frame-ink) 38%, transparent);
+  border-radius: 8px 14px;
+  corner-shape: round bevel;
+}
+
+/* 星标 — preserve the full magnetic target, rotate only its inner bezel. */
+.wc-workspace .wc-node-port-zone--orbit .wc-node-port .wc-node-port-core {
+  width: 27px;
+  height: 27px;
+  border: 0;
+  color: var(--orbit-ice);
+  background: transparent;
+  box-shadow: none;
+}
+.wc-node-port-zone--orbit .wc-node-port-core::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  background: var(--wc-surface-raised);
+  border: 1.5px solid currentColor;
+  border-radius: 6px;
+  transform: rotate(45deg);
+  transition: transform 160ms var(--orbit-ease);
+}
+.wc-node-port-zone--orbit:is(:hover, .is-pressed) .wc-node-port-core::before {
+  transform: rotate(90deg) scale(1.08);
+}
+.wc-workspace .wc-node-port-zone--orbit.is-pulling .wc-node-port-core::before {
+  background: var(--orbit-ice);
+  transform: rotate(135deg) scale(0.56);
+}
+.wc-workspace .wc-node-port-zone--orbit .wc-node-port-core svg {
+  width: 15px;
+  height: 15px;
+  color: inherit;
+}
+
+/* 星蚀 — the rim stays still, a single lit limb orbits the dark disk.
+   Real job stages and percentages remain visible, including indeterminate jobs. */
+.wc-node-loading[data-orbit-scene] {
+  background: #101c29 url("./orbit-starmap.svg") center / 310px 310px;
+  color: #e6f5ff;
+  container-type: size;
+}
+.wc-orbit-eclipse {
+  --diameter: 54px;
+  display: block;
+  position: relative;
+  flex: none;
+  width: var(--diameter);
+  height: var(--diameter);
+  border-radius: 50%;
+  background: #0b141e;
+  box-shadow:
+    inset 0 0 0 1px #88b6d468,
+    0 0 0 5px #7fcfff0e;
+}
+.wc-orbit-eclipse::before,
+.wc-orbit-eclipse::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  border-radius: inherit;
+  pointer-events: none;
+}
+.wc-orbit-eclipse::before {
+  background:
+    radial-gradient(circle at 50% 2%, #fff 0 3%, transparent 6%),
+    conic-gradient(from -35deg, transparent, #ffe9bb 35deg, #87cff8 80deg, transparent 250deg);
+  mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  animation: wc-orbit-revolve 2.6s linear infinite;
+}
+.wc-orbit-eclipse::after {
+  inset: 34% -49%;
+  border: 1px solid #a2def6ad;
+  border-top-color: transparent;
+  transform: rotate(-22deg);
+}
+@keyframes wc-orbit-revolve {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.wc-node-loading[data-orbit-scene] .wc-node-loading-copy {
+  align-items: center;
+  flex-direction: row;
+  gap: 7px;
+}
+.wc-node-loading[data-orbit-scene] .wc-node-loading-label {
+  max-width: none;
+  color: #e2effb;
+}
+.wc-node-loading[data-orbit-scene] .wc-node-loading-value {
+  color: #ffe9bf;
+}
+.wc-node-loading[data-orbit-scene] .wc-node-loading-track {
+  background: #304358;
+}
+.wc-node-loading[data-orbit-scene] .wc-node-loading-track > span {
+  background: #acddfa;
+}
+.wc-node-loading[data-orbit-scene][data-generation-stage="queued"] .wc-orbit-eclipse::before {
+  animation-duration: 5s;
+}
+.wc-node-loading[data-orbit-scene][data-generation-stage="validating"] .wc-orbit-eclipse::before {
+  animation-duration: 1.6s;
+}
+@container (max-height: 135px) {
+  .wc-node-loading[data-orbit-scene] .wc-node-loading-content {
+    padding: 6px;
+  }
+  .wc-node-loading[data-orbit-scene] .wc-orbit-eclipse {
+    --diameter: 30px;
+  }
+}
+@container (max-height: 80px) {
+  .wc-node-loading[data-orbit-scene] .wc-orbit-eclipse {
+    display: none;
+  }
+}
+.wc-generation-effect-choice.is-orbit .wc-generation-effect-preview {
+  display: grid;
+  place-items: center;
+  background: #112235 url("./orbit-starmap.svg") 35% 42% / 220px;
+}
+.wc-generation-effect-choice.is-orbit .wc-orbit-eclipse {
+  --diameter: 29px;
+}
+.wc-ui-settings:not(.is-open) .wc-orbit-eclipse::before,
+.wc-workspace:is(.is-viewport-moving, .is-node-dragging, .is-overview-zoom)
+  .wc-orbit-eclipse::before {
+  animation-play-state: paused;
+}
+
+/* The consolidated action previews the palette without replacing the slots. */
+.wc-ui-settings.wc-appearance-panel .wc-orbit-preset {
+  display: flex;
+  width: 100%;
+  height: 52px;
+  gap: 10px;
+  padding: 5px 14px 5px 7px;
+  border: 1px solid #405469;
+  border-radius: 9px;
+  color: #eff8fd;
+  background: #132333 url("./orbit-starmap.svg") center / 320px;
+  align-items: center;
+  justify-content: flex-start;
+  opacity: 1;
+}
+.wc-ui-settings.wc-appearance-panel .wc-orbit-preset:hover {
+  background-color: #20364a;
+}
+.wc-orbit-preset > svg {
+  width: 64px;
+  height: 38px;
+}
+.wc-orbit-preset strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.wc-orbit-preset span {
+  margin-left: auto;
+  font-size: 12px;
+  color: #c7eaff;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wc-orbit-eclipse::before,
+  :root[data-node-style="orbit"] .react-flow__node-weftcanvas.selected .wc-node-wrap::after {
+    animation: none;
+  }
+}
+:root[data-wc-motion="lite"] .wc-orbit-eclipse::before {
+  animation: none;
+}
+
+/* 航迹 / 彗尾. Thin rails carry one pointed dash and a pair of fading
+   fragments. No SVG filters, offscreen buffers, glow or ticking JS. */
+.wc-edge-renderer.is-orbit .react-flow__edge-path,
+.wc-connection-preview.is-orbit .wc-connection-preview-base {
+  stroke: var(--orbit-rail);
+  stroke-width: 1.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.react-flow__edge:is(:hover, .selected) .wc-edge-renderer.is-orbit .react-flow__edge-path,
+.wc-edge-renderer.is-orbit[data-edge-energy-active="true"] .react-flow__edge-path,
+.wc-connection-preview.is-orbit .wc-connection-preview-base {
+  stroke: var(--orbit-ice);
+  stroke-width: 2.2;
+}
+.wc-port-lock {
+  fill: var(--wc-surface);
+  stroke: var(--wc-selection);
+  stroke-width: 2;
+  pointer-events: none;
+}
+.wc-edge-effect--comet {
+  pointer-events: none;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wc-edge-effect--comet.is-ambient {
+  opacity: 0.67;
+  --orbit-cycle: 5.8s;
+}
+.wc-comet-tail,
+.wc-comet-spark {
+  animation: wc-comet-run var(--orbit-cycle, 2.4s) linear infinite;
+}
+.wc-comet-tail {
+  stroke: var(--orbit-ice);
+  stroke-width: 3.2px;
+  stroke-dasharray: 0.2 3.4 1.4 2.4 7.6 85;
+}
+.wc-comet-spark {
+  stroke: var(--orbit-light);
+  stroke-width: 4px;
+  stroke-dasharray: 2.4 97.6;
+  stroke-dashoffset: -14;
+}
+@keyframes wc-comet-run {
+  to {
+    stroke-dashoffset: var(--orbit-end, -100);
+  }
+}
+.wc-comet-spark {
+  --orbit-end: -114;
+}
+.wc-workspace.is-connection-dragging .wc-connection-preview .wc-edge-effect--comet {
+  display: inline;
+}
+.wc-workspace:is(.is-viewport-moving, .is-node-dragging, .is-overview-zoom)
+  .wc-edge-renderer
+  .wc-edge-effect--comet,
+:root[data-wc-motion="lite"] .wc-edge-effect--comet.is-ambient {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wc-comet-spark,
+  .wc-comet-tail {
+    animation: none;
+  }
+  .wc-edge-effect--comet.is-ambient {
+    display: none;
+  }
+}

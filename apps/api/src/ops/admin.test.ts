@@ -88,6 +88,37 @@ function appWith(options: { opsAdminSecret?: string } = {}) {
     ops: new CanvasOpsService({
       store,
       readCatalogStatus: async () => ({ version: "v", quoteAvailable: true, expiresAt: null }),
+      listHostedJobs: async (limit) =>
+        [
+          {
+            id: "job_hosted_1",
+            ownerId: "owner-1",
+            modelId: "sd2.0 pro",
+            modelLabel: "S-2.0 满血",
+            modality: "image",
+            status: "failed",
+            errorCode: "GENERATION_STATUS_UNCONFIRMED",
+            upstreamJobId: "upstream-42",
+            chargedCredits: 170,
+            refunded: false,
+            createdAt: new Date(NOW).toISOString(),
+            updatedAt: new Date(NOW).toISOString(),
+          },
+          {
+            id: "job_hosted_2",
+            ownerId: "owner-1",
+            modelId: "video-x",
+            modelLabel: "视频线路",
+            modality: "video",
+            status: "completed",
+            errorCode: null,
+            upstreamJobId: "upstream-43",
+            chargedCredits: 90,
+            refunded: true,
+            createdAt: new Date(NOW).toISOString(),
+            updatedAt: new Date(NOW).toISOString(),
+          },
+        ].slice(0, limit),
       now: () => NOW,
     }),
     ...(options.opsAdminSecret ? { opsAdminSecret: options.opsAdminSecret } : {}),
@@ -99,6 +130,7 @@ describe("canvas ops admin routes", () => {
     const app = appWith({ opsAdminSecret: "s3cret" });
     expect((await app.request("/api/v1/admin/ops/overview")).status).toBe(404);
     expect((await app.request("/api/v1/admin/ops/jobs")).status).toBe(404);
+    expect((await app.request("/api/v1/admin/ops/hosted-jobs")).status).toBe(404);
     expect((await app.request("/api/v1/admin/ops/users")).status).toBe(404);
     expect(
       (
@@ -133,6 +165,36 @@ describe("canvas ops admin routes", () => {
     expect(jobs.data.jobs[0]?.errorCode).toBe("UPSTREAM_TIMEOUT");
   });
 
+  it("serves hosted job rows with upstream ids and settlement receipts", async () => {
+    const app = appWith({ opsAdminSecret: "s3cret" });
+    const headers = { "x-canvas-ops-secret": "s3cret" };
+
+    const failed = (await (
+      await app.request("/api/v1/admin/ops/hosted-jobs?status=failed&limit=10", { headers })
+    ).json()) as {
+      data: {
+        jobs: Array<{
+          id: string;
+          upstreamJobId: string | null;
+          chargedCredits: number | null;
+          refunded: boolean | null;
+        }>;
+      };
+    };
+    expect(failed.data.jobs).toHaveLength(1);
+    expect(failed.data.jobs[0]).toMatchObject({
+      id: "job_hosted_1",
+      upstreamJobId: "upstream-42",
+      chargedCredits: 170,
+      refunded: false,
+    });
+
+    const all = (await (
+      await app.request("/api/v1/admin/ops/hosted-jobs?status=all&limit=10", { headers })
+    ).json()) as { data: { jobs: Array<{ refunded: boolean | null }> } };
+    expect(all.data.jobs).toHaveLength(2);
+  });
+
   it("serves the user directory behind the secret", async () => {
     const app = appWith({ opsAdminSecret: "s3cret" });
     const headers = { "x-canvas-ops-secret": "s3cret" };
@@ -158,10 +220,25 @@ describe("canvas ops admin routes", () => {
     expect(html).toContain("画布运营后台");
     // 四个分区都在，且带画布同款配色切换（石墨 / 墨黑）。
     for (const tab of ["概览", "用户", "任务", "模型运营"]) expect(html).toContain(tab);
+    // 任务页同时列出托管生成任务（上游任务号 / 结算回执）。
+    expect(html).toContain("托管生成任务");
+    expect(html).toContain("/api/v1/admin/ops/hosted-jobs");
     expect(html).toContain('data-wc-theme-set="light"');
     expect(html).toContain('data-wc-theme-set="dark"');
     expect(html).toContain("--wc-canvas: #e7e8e5");
     expect(html).toContain("--wc-canvas: #141414");
     expect(html).toContain("/api/v1/admin/ops/users");
+  });
+
+  it("exposes per-model upstream keys without ever rendering a plaintext key", async () => {
+    const app = appWith({ opsAdminSecret: "s3cret" });
+    const html = await (await app.request("/admin/ops")).text();
+    // 模型页多一列「上游令牌」，保存走代理端点而不是直接打上游。
+    expect(html).toContain("上游令牌");
+    expect(html).toContain("/api/v1/admin/upstream-keys");
+    expect(html).toContain("keyCell");
+    // 输入框只能是密码框，且提示语说明「留空不改，- 取消」。
+    expect(html).toContain('data-field="upstreamKey"');
+    expect(html).toContain("留空不改，- 取消");
   });
 });

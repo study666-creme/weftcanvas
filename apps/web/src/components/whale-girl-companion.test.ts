@@ -1,9 +1,96 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveWhaleMode, type WhaleActivity, type WhaleReaction } from "./whale-girl-companion";
+import {
+  resolveWhaleFrame,
+  resolveWhaleMode,
+  type WhaleActivity,
+  type WhaleReaction,
+} from "./whale-girl-companion";
 
 const mode = (activity: WhaleActivity, reaction: WhaleReaction, feedPulse = 0, docked = false) =>
   resolveWhaleMode({ activity, reaction, feedPulse, docked });
+
+describe("whale companion atlas", () => {
+  const frame = (changes: Partial<Parameters<typeof resolveWhaleFrame>[0]>) =>
+    resolveWhaleFrame({
+      mode: "full",
+      pose: "front",
+      reaction: "idle",
+      activity: "idle",
+      feeding: false,
+      napping: false,
+      perched: false,
+      ...changes,
+    });
+
+  it("keeps gaze and blink pairs on matching head, standing and perched rows", () => {
+    expect(frame({ mode: "head" })).toEqual({ face: "idle", row: 0, col: null, blink: true });
+    expect(frame({})).toEqual({ face: "idle", row: 2, col: null, blink: true });
+    expect(frame({ perched: true, reaction: "curious" })).toEqual({
+      face: "observe",
+      row: 4,
+      col: null,
+      blink: true,
+    });
+    expect(frame({ pose: "side", perched: true })).toEqual({
+      face: "side",
+      row: 4,
+      col: 0,
+      blink: true,
+    });
+    expect(frame({ pose: "side" })).toEqual({ face: "side", row: 6, col: 0, blink: true });
+  });
+
+  it("never blinks into the next expression and keeps drag and feed above ambient reactions", () => {
+    expect(frame({ pose: "shock", feeding: true })).toEqual({
+      face: "shock",
+      row: 6,
+      col: 4,
+      blink: false,
+    });
+    expect(frame({ feeding: true, pose: "side" })).toEqual({
+      face: "feed",
+      row: 6,
+      col: 1,
+      blink: false,
+    });
+    expect(frame({ reaction: "celebrate" })).toEqual({
+      face: "celebrate",
+      row: 6,
+      col: 2,
+      blink: false,
+    });
+    expect(frame({ activity: "error" })).toEqual({
+      face: "concerned",
+      row: 6,
+      col: 3,
+      blink: false,
+    });
+    expect(frame({ activity: "working", napping: true })).toEqual({
+      face: "working",
+      row: 7,
+      col: 1,
+      blink: false,
+    });
+  });
+
+  it("naps only while idle, without changing the silhouette", () => {
+    expect(frame({ napping: true, mode: "head" })).toEqual({
+      face: "nap",
+      row: 7,
+      col: 3,
+      blink: false,
+    });
+    expect(frame({ napping: true, perched: true })).toEqual({
+      face: "nap",
+      row: 7,
+      col: 2,
+      blink: false,
+    });
+    expect(frame({ napping: true, activity: "open" }).face).toBe("idle");
+    expect(frame({ napping: true, reaction: "curious" }).face).toBe("idle");
+  });
+});
 
 describe("whale companion head / full body decision", () => {
   it("sits on the canvas as a head only while nothing is happening", () => {

@@ -10,6 +10,7 @@ import {
   Sun,
 } from "lucide-react";
 
+import { StudioPalette } from "./studio-palette";
 import type { ThemeMode } from "../App";
 import { DIRECT_GENERATION_PROJECT_ID } from "../lib/direct-generation-history";
 import { HOSTED_WALLET_NOTICE } from "../lib/hosted-wallet-notice";
@@ -33,12 +34,14 @@ export function DirectGenerationPage({
   theme,
   onToggleTheme,
   onEnterCanvas,
+  onReturnHome,
 }: {
   modality: DirectModality;
   onModalityChange: (modality: DirectModality) => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
   onEnterCanvas?: () => void;
+  onReturnHome?: () => void;
 }) {
   const identitySession = useIdentityStore((state) => state.session);
   const openAccount = useIdentityStore((state) => state.openDialog);
@@ -78,9 +81,7 @@ export function DirectGenerationPage({
   // 普通左键点击「打开画布」走 SPA 切路由：新手教程在工作台之后还要接着走
   // 画布那一段，整页刷新会把教程的内存状态清掉。修饰键/中键保留浏览器原生
   // 行为（新标签页打开 / 新窗口）；没接回调时同样保留原生跳转。
-  const openCanvas = (event: MouseEvent<HTMLAnchorElement>) => {
-    leaveWorkbench();
-    if (!onEnterCanvas) return;
+  const navigate = (event: MouseEvent<HTMLAnchorElement>, action?: () => void) => {
     if (
       event.defaultPrevented ||
       event.button !== 0 ||
@@ -90,8 +91,10 @@ export function DirectGenerationPage({
       event.altKey
     )
       return;
+    leaveWorkbench();
+    if (!action) return;
     event.preventDefault();
-    onEnterCanvas();
+    action();
   };
 
   return (
@@ -106,7 +109,12 @@ export function DirectGenerationPage({
       }
     >
       <header className="wc-entry-nav wc-direct-page-nav" aria-label="生成页面导航">
-        <a className="wc-entry-brand" href="/" aria-label="返回纬线首页" onClick={leaveWorkbench}>
+        <a
+          className="wc-entry-brand"
+          href="/"
+          aria-label="返回纬线首页"
+          onClick={(event) => navigate(event, onReturnHome)}
+        >
           <span className="wc-entry-brand-mark">
             <img src="/weftcanvas-logo-ui.webp" alt="" aria-hidden="true" />
           </span>
@@ -171,6 +179,7 @@ export function DirectGenerationPage({
             <ClipboardList aria-hidden="true" />
             <span>任务记录</span>
           </button>
+          <StudioPalette />
           <button
             type="button"
             className="wc-direct-page-action wc-entry-theme-action"
@@ -198,7 +207,7 @@ export function DirectGenerationPage({
             // 教程「进画布」这一步的锚点：它就是右上角这个「打开画布」
             // （用户 2026-10-16 指定；同日起这一步只在工作台上出现）。
             data-wc-tour="enter-canvas"
-            onClick={openCanvas}
+            onClick={(event) => navigate(event, onEnterCanvas)}
           >
             <span>打开画布</span>
             <ArrowRight aria-hidden="true" />

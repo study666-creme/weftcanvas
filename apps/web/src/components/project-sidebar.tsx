@@ -35,7 +35,11 @@ import { readMedia, validateBackupMediaBlob, writeRestoredMediaRecord } from "..
 import { useProjectLibraryStore } from "../state/project-library-store";
 import { useToastStore } from "../state/toast-store";
 
-export const ProjectSidebar = memo(function ProjectSidebar() {
+export const ProjectSidebar = memo(function ProjectSidebar({
+  onReturnHome,
+}: {
+  onReturnHome?: () => void;
+}) {
   const open = useProjectLibraryStore((state) => state.open);
   const query = useProjectLibraryStore((state) => state.query);
   const projects = useProjectLibraryStore((state) => state.projects);
@@ -299,8 +303,21 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
             href="/"
             aria-label="返回项目首页"
             title="返回项目首页"
-            onClick={() => {
+            onClick={(event) => {
               persistCurrent();
+              if (
+                !onReturnHome ||
+                event.defaultPrevented ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.shiftKey
+              )
+                return;
+              event.preventDefault();
+              setOpen(false);
+              onReturnHome();
             }}
           >
             <House aria-hidden="true" />

@@ -1,11 +1,22 @@
+import { useAssetBatch } from "../asset-batch";
 import { useMemo, useState } from "react";
-import { Copy, FolderOpen, Library, Quote, Search, Sparkles } from "lucide-react";
+import {
+  Copy,
+  FolderOpen,
+  Library,
+  LoaderCircle,
+  Quote,
+  Search,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 
 import type { AssetLibraryItem, AssetLibraryKind } from "../../lib/asset-library-store";
 import { ASSET_SOURCE_LABEL } from "../../lib/asset-source-labels";
 import { formatRelativeTime, mediaKindOf, type HomeWork } from "../../lib/home-data";
 import { useToastStore } from "../../state/toast-store";
 import { HomeMediaThumb } from "./home-media-thumb";
+import { LibraryArt } from "./library-art";
 
 type AssetFilter = "all" | AssetLibraryKind;
 
@@ -34,19 +45,27 @@ export function assetToWork(item: AssetLibraryItem): HomeWork | null {
 }
 
 /**
- * 资产库浏览：与画布底部「卡片与资产」抽屉读同一份本地资产库。主页只做浏览与
- * 复用（预览 / 复制提示词 / 带着提示词去创作）；分类整理与拖入画布仍在画布里完成。
+ * 主页与画布抽屉共用同一批量工具及本地资产库。
  */
 export function HomeAssetsSection({
   assets,
   error,
+  deletingId,
   onOpenWork,
+  onDelete,
+  onRefresh,
+  onRemoveBatch,
   onUsePrompt,
   onOpenCanvas,
 }: {
   assets: AssetLibraryItem[] | null;
   error: boolean;
+  deletingId?: string | null;
   onOpenWork: (work: HomeWork, list: HomeWork[]) => void;
+  /** 删除一条资产：移除记录并释放它占的本地/服务端空间。 */
+  onDelete?: (item: AssetLibraryItem) => void;
+  onRefresh: () => void;
+  onRemoveBatch: (items: AssetLibraryItem[]) => Promise<number>;
   onUsePrompt: (prompt: string) => void;
   onOpenCanvas: () => void;
 }) {
@@ -65,6 +84,12 @@ export function HomeAssetsSection({
         (!needle || `${item.name} ${item.prompt}`.toLocaleLowerCase("zh-CN").includes(needle)),
     );
   }, [assets, filter, query]);
+  const batch = useAssetBatch({
+    visible,
+    filter: JSON.stringify([filter, query]),
+    refresh: onRefresh,
+    remove: onRemoveBatch,
+  });
   const mediaWorks = useMemo(() => visible.flatMap((item) => assetToWork(item) ?? []), [visible]);
 
   const copy = async (text: string) => {
@@ -87,6 +112,7 @@ export function HomeAssetsSection({
           </p>
         </div>
         <div className="wc-home-page-actions">
+          {batch.trigger}
           <button type="button" className="wc-home-button" onClick={onOpenCanvas}>
             <FolderOpen aria-hidden="true" />
             <span>在画布中整理</span>
@@ -122,6 +148,7 @@ export function HomeAssetsSection({
         </label>
       </div>
 
+      {batch.toolbar}
       {assets === null ? (
         <div className="wc-home-works">
           {Array.from({ length: 8 }, (_, index) => (
@@ -137,34 +164,65 @@ export function HomeAssetsSection({
         <div className="wc-home-works" role="list" aria-label="资产列表">
           {visible.map((item) => {
             const work = assetToWork(item);
+            const deleting = deletingId === item.id;
             if (work) {
               return (
-                <div role="listitem" key={item.id}>
-                  <button
-                    type="button"
-                    className={`wc-home-work is-${work.kind}`}
-                    aria-label={`预览资产：${item.name}`}
-                    onClick={() => onOpenWork(work, mediaWorks)}
-                  >
-                    <span className="wc-home-work-media">
-                      <HomeMediaThumb media={work.media} kind={work.kind} alt={item.name} />
-                    </span>
-                    <span className="wc-home-work-caption">
-                      <span className="wc-home-work-title" title={item.name}>
-                        {item.name}
+                <div
+                  role="listitem"
+                  key={item.id}
+                  className={batch.active ? "wc-batch-item" : undefined}
+                >
+                  {batch.checkbox(item)}
+                  <div className="wc-home-work-shell">
+                    <button
+                      type="button"
+                      className={`wc-home-work is-${work.kind}`}
+                      aria-label={`预览资产：${item.name}`}
+                      disabled={batch.active}
+                      onClick={() => onOpenWork(work, mediaWorks)}
+                    >
+                      <span className="wc-home-work-media">
+                        <HomeMediaThumb media={work.media} kind={work.kind} alt={item.name} />
                       </span>
-                      <span className="wc-home-work-meta">
-                        <span>{ASSET_SOURCE_LABEL[item.source]}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{formatRelativeTime(item.updatedAt)}</span>
+                      <span className="wc-home-work-caption">
+                        <span className="wc-home-work-title" title={item.name}>
+                          {item.name}
+                        </span>
+                        <span className="wc-home-work-meta">
+                          <span>{ASSET_SOURCE_LABEL[item.source]}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatRelativeTime(item.updatedAt)}</span>
+                        </span>
                       </span>
-                    </span>
-                  </button>
+                    </button>
+                    {onDelete && !batch.active ? (
+                      <button
+                        type="button"
+                        className="wc-home-work-delete"
+                        aria-label={`删除资产：${item.name}`}
+                        title="删除资产并释放占用"
+                        aria-busy={deleting || undefined}
+                        disabled={deleting}
+                        onClick={() => onDelete(item)}
+                      >
+                        {deleting ? (
+                          <LoaderCircle className="is-spinning" aria-hidden="true" />
+                        ) : (
+                          <Trash2 aria-hidden="true" />
+                        )}
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               );
             }
             return (
-              <div role="listitem" key={item.id}>
+              <div
+                role="listitem"
+                key={item.id}
+                className={batch.active ? "wc-batch-item" : undefined}
+              >
+                {batch.checkbox(item)}
                 <article className="wc-home-work is-text">
                   <span className="wc-home-work-media wc-home-prompt-card">
                     <Quote aria-hidden="true" />
@@ -180,7 +238,7 @@ export function HomeAssetsSection({
                         className="wc-home-icon-button"
                         aria-label={`复制提示词 ${item.name}`}
                         title="复制提示词"
-                        disabled={!item.prompt}
+                        disabled={batch.active || !item.prompt}
                         onClick={() => void copy(item.prompt)}
                       >
                         <Copy aria-hidden="true" />
@@ -190,11 +248,28 @@ export function HomeAssetsSection({
                         className="wc-home-icon-button"
                         aria-label={`用提示词创作 ${item.name}`}
                         title="填入生成框"
-                        disabled={!item.prompt}
+                        disabled={batch.active || !item.prompt}
                         onClick={() => onUsePrompt(item.prompt)}
                       >
                         <Sparkles aria-hidden="true" />
                       </button>
+                      {onDelete && !batch.active ? (
+                        <button
+                          type="button"
+                          className="wc-home-icon-button is-danger"
+                          aria-label={`删除资产：${item.name}`}
+                          title="删除资产"
+                          aria-busy={deleting || undefined}
+                          disabled={deleting}
+                          onClick={() => onDelete(item)}
+                        >
+                          {deleting ? (
+                            <LoaderCircle className="is-spinning" aria-hidden="true" />
+                          ) : (
+                            <Trash2 aria-hidden="true" />
+                          )}
+                        </button>
+                      ) : null}
                     </span>
                   </span>
                 </article>
@@ -204,7 +279,7 @@ export function HomeAssetsSection({
         </div>
       ) : (
         <div className="wc-home-empty">
-          <Library aria-hidden="true" />
+          {error || assets.length ? <Library aria-hidden="true" /> : <LibraryArt kind="assets" />}
           <strong>
             {error ? "资产库暂时无法读取" : assets.length ? "没有符合条件的资产" : "资产库还是空的"}
           </strong>
@@ -213,8 +288,14 @@ export function HomeAssetsSection({
               ? "浏览器可能禁用了本地存储（例如无痕模式），请检查站点数据权限。"
               : assets.length
                 ? "换个类型或关键词试试。"
-                : "生成完成的作品、上传的素材和收藏的卡片都会自动进入资产库。"}
+                : "上传素材、收藏卡片，下一次创作时可以直接使用。"}
           </p>
+          {!error && !assets.length && (
+            <button className="wc-home-button is-primary" type="button" onClick={onOpenCanvas}>
+              <FolderOpen aria-hidden="true" />
+              去画布添加素材
+            </button>
+          )}
         </div>
       )}
     </section>

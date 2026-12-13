@@ -4,10 +4,15 @@ import type { CanvasMedia } from "@weftcanvas/contracts";
 import { mediaContentPath } from "../lib/api-client";
 import {
   ensureLocalThumbBlob,
-  thumbLodLevelForZoom,
+  readStoredThumbBlob,
+  thumbKey,
   type ThumbLodLevel,
 } from "../lib/local-media-thumb";
-import { acquireMediaObjectUrl, releaseMediaObjectUrl } from "../lib/media-object-url-cache";
+import {
+  acquireMediaObjectUrl,
+  mediaObjectUrlKey,
+  releaseMediaObjectUrl,
+} from "../lib/media-object-url-cache";
 import { readMedia } from "../lib/media-store";
 import { useCanvasStore } from "../state/canvas-store";
 import { useCloudProjectStore } from "../state/cloud-project-store";
@@ -54,9 +59,8 @@ export function useMediaLodThumbUrlForProject(
   media: CanvasMedia | null | undefined,
   projectId: string,
   cloudLinked: boolean,
-  zoom: number,
+  level: ThumbLodLevel,
 ) {
-  const level = thumbLodLevelForZoom(zoom);
   return useMediaUrlForProject(
     media,
     projectId,
@@ -71,7 +75,11 @@ export function useMediaUrlForProject(
   cloudLinked: boolean,
   variant?: "thumb" | `thumb-${ThumbLodLevel}`,
 ) {
-  const [url, setUrl] = useState<string | null>(null);
+  // Carry a working URL through a same-image LOD change, never through a
+  // replacement, project switch or original/thumbnail boundary.
+  const identity = media ? `${projectId}:${media.id}:${variant ? "preview" : "source"}` : null;
+  const [resolved, setResolved] = useState<{ identity: string; url: string } | null>(null);
+  const url = resolved && resolved.identity === identity ? resolved.url : null;
   const [missing, setMissing] = useState(false);
   const [loading, setLoading] = useState(false);
   const remoteMediaId =
@@ -85,10 +93,13 @@ export function useMediaUrlForProject(
     // 一旦服务器 fallback 被采用，迟到的 IndexedDB 结果不得再把 URL 改回
     // object URL / 触发二次解码。fallback 只服务于“数据库慢”的瞬时场景。
     let fallbackAdopted = false;
-    setUrl(null);
     setMissing(false);
     setLoading(Boolean(media));
-    if (!media) return;
+    if (!media || !identity) {
+      setResolved(null);
+      return;
+    }
+    const setUrl = (url: string) => setResolved({ identity, url });
 
     const serverUrl = remoteMediaId
       ? mediaContentPath(remoteMediaId, mediaProjectId, {
@@ -120,19 +131,28 @@ export function useMediaUrlForProject(
 
     // objectURL 缓存键带上档位：不同档位的 blob 各自独立缓存与引用计数。
     const lodLevel = variant === "thumb-2" ? 2 : variant === "thumb-3" ? 3 : 1;
-    const cacheKey = `${media.id}@${lodLevel}`;
+    const isImagePreview = !!variant && media.mimeType.startsWith("image/");
+    const cacheKey = mediaObjectUrlKey(media.id, isImagePreview ? lodLevel : undefined);
 
     void acquireMediaObjectUrl(
       cacheKey,
       async () => {
+        if (isImagePreview) {
+          const cached = await readStoredThumbBlob(thumbKey(media.id, lodLevel));
+          if (cached) return cached;
+        }
         const stored = await readMedia(media.id);
+        if (!stored && isImagePreview && remoteMediaId && lodLevel !== 1) {
+          // The remote API has just one preview size.
+          return readStoredThumbBlob(thumbKey(media.id, 1));
+        }
         const blob = stored?.blob ?? null;
         if (!blob) return null;
         // 缩略变体（节点内展示）优先用本地缩略管线：2K 原图直接进 <img> 是
         // 60+ 节点画布位图内存爆炸的主因。缩略缺失时生成一次并落盘复用；
         // 生成失败回退原字节，显示不变。
-        if (variant && blob.type.startsWith("image/")) {
-          const thumb = await ensureLocalThumbBlob(stored ?? media, blob, lodLevel);
+        if (isImagePreview && blob.type.startsWith("image/")) {
+          const thumb = await ensureLocalThumbBlob(stored ?? media, blob, lodLevel, true);
           if (thumb) return thumb;
         }
         return blob;
@@ -149,6 +169,7 @@ export function useMediaUrlForProject(
             useServerUrl();
             return;
           }
+          setResolved(null);
           setMissing(true);
           setLoading(false);
           return;
@@ -164,6 +185,7 @@ export function useMediaUrlForProject(
         if (serverUrl) {
           useServerUrl();
         } else {
+          setResolved(null);
           setMissing(true);
           setLoading(false);
         }
@@ -174,7 +196,7 @@ export function useMediaUrlForProject(
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
       releaseMediaObjectUrl(cacheKey);
     };
-  }, [media?.id, media?.source, mediaProjectId, remoteMediaId, variant]);
+  }, [identity, media?.id, media?.source, mediaProjectId, remoteMediaId, variant]);
 
   return { url, missing, loading };
 }

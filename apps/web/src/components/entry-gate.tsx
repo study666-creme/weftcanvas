@@ -22,10 +22,7 @@ import {
   ACTIVE_PROJECT_STORAGE_KEY,
   readProjectSummaryIndex,
 } from "../lib/project-summary-storage";
-import { WEFTCANVAS_API_SITE_URL } from "../lib/custom-api";
-
-/** 卡片库站点由部署注入（custom-api 的 VITE_WEFTCANVAS_API_BASE_URL）；为空不渲染外链。 */
-const CARD_LIBRARY_SITE_URL = WEFTCANVAS_API_SITE_URL;
+import { CARD_LIBRARY_SITE_URL } from "./home/home-extra-nav";
 import { useIdentityStore } from "../state/identity-store";
 import type { DirectModality } from "./direct-generation-studio";
 import { CategorizedModelSelect } from "./categorized-model-select";
@@ -49,17 +46,44 @@ const INSPIRATIONS: Record<DirectModality, string[]> = {
   ],
 };
 
-const SHOWCASE: { tone: string; kind: "image" | "video"; prompt: string; span?: boolean }[] = [
+const SHOWCASE: {
+  src: string;
+  kind: "image" | "video";
+  title: string;
+  prompt: string;
+  span?: boolean;
+}[] = [
   {
-    tone: "var(--entry-showcase-1)",
+    src: "/inspiration/tram.webp",
     kind: "image",
-    prompt: "雨夜霓虹街道，电影感反光",
+    title: "海上末班车",
+    prompt: "橙色电车沿着夏日的海岸驶过石拱桥，窗上映着天光。远景，手绘动画分镜。",
     span: true,
   },
-  { tone: "var(--entry-showcase-2)", kind: "image", prompt: "赛博朋克城市夜景" },
-  { tone: "var(--entry-showcase-3)", kind: "video", prompt: "云海延时，光线流动" },
-  { tone: "var(--entry-showcase-4)", kind: "image", prompt: "极简产品摄影" },
-  { tone: "var(--entry-showcase-5)", kind: "image", prompt: "水彩风格的猫" },
+  {
+    src: "/film/meridian.webp",
+    kind: "image",
+    title: "日冕时刻",
+    prompt: "最后一线日光只余下一圈金边。群山安静，水面映出日食，固定低机位。",
+  },
+  {
+    src: "/film/solstice.webp",
+    kind: "video",
+    title: "极光之下",
+    prompt: "固定镜头。绿蓝色极光沿着群山自左向右缓缓铺开，静水倒影随光变化。",
+  },
+  {
+    src: "/inspiration/tidal.webp",
+    kind: "image",
+    title: "回航",
+    prompt: "一艘小帆船驶入落日的反光，一群海鸟越过水线，画面带有水粉颜料的质感。",
+  },
+  {
+    src: "/film/shepherd.webp",
+    kind: "video",
+    title: "遥远行星",
+    prompt: "一颗蓝紫色的带环行星从山脊之上缓缓升起，镜头留在安静的低处。",
+  },
 ];
 
 const CAPABILITIES: { icon: typeof ImageIcon; title: string; body: string }[] = [
@@ -78,10 +102,12 @@ const HERO_CHIPS: { label: string; tone: "jade" | "blue" | "coral" }[] = [
 
 export function EntryGate({
   onEnter,
+  onOpenWorkbench,
   theme,
   onToggleTheme,
 }: {
   onEnter: () => void;
+  onOpenWorkbench: (modality: DirectModality, search?: string) => void;
   theme: "light" | "dark";
   onToggleTheme: () => void;
 }) {
@@ -94,7 +120,7 @@ export function EntryGate({
   const recentProjects = projects.slice(0, 3);
 
   // 生成框的状态与行为与工作台式主页共用（模式 / 模型 / 参数 / 参考素材 / @ 引用 / 提交）。
-  const composer = useDirectComposer();
+  const composer = useDirectComposer({ onOpenWorkbench });
   const {
     mode,
     changeMode,
@@ -119,7 +145,7 @@ export function EntryGate({
     editableParameters,
     materialControls,
     acceptedMimes,
-    goGenerate,
+    openDraft,
     submit,
   } = composer;
   const inspirations = useMemo(() => INSPIRATIONS[mode], [mode]);
@@ -242,14 +268,14 @@ export function EntryGate({
             <span className="wc-entry-hero-shade" aria-hidden="true" />
 
             <span className="wc-entry-hero-meta wc-entry-hero-meta--left" aria-hidden="true">
-              IMAX-CLASS CANVAS
+              STUDIO / 02
               <i />
-              IMAGES · VIDEOS · ORCHESTRATION
+              ORBIT · 追光档案
             </span>
             <span className="wc-entry-hero-meta wc-entry-hero-meta--right" aria-hidden="true">
-              WEFTCANVAS ENGINE
+              WEFTCANVAS STUDIO
               <i />
-              REALTIME · MULTI-MODEL
+              IMAGE · MOTION · SOUND
             </span>
             <a className="wc-entry-hero-cue" href="#capabilities" aria-label="向下滚动探索能力">
               <span>滚动探索</span>
@@ -264,12 +290,11 @@ export function EntryGate({
                 AI CREATION STUDIO · IMAGE · VIDEO · CANVAS
               </span>
               <h1>
-                <span className="wc-entry-hero-line">一句描述</span>
                 <span className="wc-entry-hero-line">
-                  生成<em>所有画面</em>
+                  纬线<em>画布</em>
                 </span>
               </h1>
-              <p>图像与视频 AI 创作工作台 —— 选好模型与参数即刻生成，作品可落入画布继续编排。</p>
+              <p>从一句构想到完整分镜。在同一间工作室里写、生成和编排。</p>
 
               <div className="wc-entry-chips" aria-label="核心能力">
                 {HERO_CHIPS.map((chip) => (
@@ -489,7 +514,7 @@ export function EntryGate({
               <div className="wc-entry-inspirations" aria-label="灵感提示">
                 <span className="wc-entry-inspirations-label">试试</span>
                 {inspirations.map((idea) => (
-                  <button key={idea} type="button" onClick={() => goGenerate(mode, idea)}>
+                  <button key={idea} type="button" onClick={() => openDraft(mode, idea)}>
                     {idea}
                   </button>
                 ))}
@@ -583,31 +608,36 @@ export function EntryGate({
             </div>
           </div>
 
-          <section id="capabilities" className="wc-entry-showcase-grid" aria-label="灵感作品">
+          <section id="capabilities" className="wc-entry-showcase-grid" aria-label="灵感起点">
             <div className="wc-entry-section-head">
               <span className="wc-entry-kicker">
                 <Sparkles aria-hidden="true" />
-                灵感
+                创作练习
               </span>
-              <h2>从一句话到一件作品</h2>
-              <p>看看别人用纬线生成的画面，点一张即可带着它的提示词开始。</p>
+              <h2>灵感起点</h2>
+              <p>五个原创画面，五份可以接着写的提示词。</p>
             </div>
             <div className="wc-entry-works">
               {SHOWCASE.map((work) => (
                 <button
-                  key={work.prompt}
+                  key={work.src}
                   type="button"
                   className={`wc-entry-work${work.span ? " is-wide" : ""}`}
-                  style={{ background: work.tone }}
-                  onClick={() => goGenerate(work.kind, work.prompt)}
-                  aria-label={`用提示词生成：${work.prompt}`}
+                  onClick={() => openDraft(work.kind, work.prompt)}
+                  aria-label={`使用「${work.title}」的示例提示词`}
                 >
-                  <span className="wc-entry-work-sheen" aria-hidden="true" />
+                  <img
+                    className="wc-entry-work-image"
+                    src={work.src}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                  />
                   <span className="wc-entry-work-overlay" aria-hidden="true">
                     <span className="wc-entry-work-kind">
                       {work.kind === "image" ? "图片" : "视频"}
                     </span>
-                    <span className="wc-entry-work-prompt">{work.prompt}</span>
+                    <span className="wc-entry-work-prompt">{work.title}</span>
                   </span>
                 </button>
               ))}
@@ -628,7 +658,7 @@ export function EntryGate({
 
           <footer className="wc-entry-footer">
             <span>纬线</span>
-            <p>一句描述，生成图像与视频；回到画布，让创作继续生长。</p>
+            <p>写提示词，做分镜，留住作品的来路。</p>
             <button type="button" onClick={onEnter}>
               进入画布
               <ArrowRight aria-hidden="true" />

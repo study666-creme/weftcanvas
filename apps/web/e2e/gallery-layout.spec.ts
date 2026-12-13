@@ -3,8 +3,16 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { mockAuthenticatedBackgroundApis } from "./authenticated-background.fixture";
 
-// 结果画廊布局回归：①固定四列 ②生成占位与同行卡片同高（不留白）
-// ③浅色主题下卡片文字仍为深底浅字（卡片 token 与主题解耦）。
+// 结果画廊布局回归。三列且生成占位与同行卡片同高，两套主题均需足够的文字对比度。
+function relativeLuminance(value: string | null) {
+  const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(value ?? "");
+  if (!match) throw new Error("预期不透明的 RGB 色值，收到 " + value);
+  const [r, g, b] = match.slice(1).map((c) => {
+    const s = Number(c) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
 
 const videoFixture = readFileSync(new URL("./video-frame.mp4", import.meta.url));
 const now = new Date();
@@ -202,10 +210,16 @@ test("gallery layout: three columns, generating tile mirrors result cards, theme
   page,
 }) => {
   await mockGallery(page);
+  await page.addInitScript(() => {
+    localStorage.setItem("weftcanvas:theme-mode", "manual");
+    localStorage.setItem("weftcanvas:theme", "dark");
+  });
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/generate/video");
   await page.waitForSelector(".wc-direct-result-tile", { timeout: 20_000 });
-  await page.waitForTimeout(2_000);
+  await expect(page.locator(".wc-app")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator(".wc-direct-result-tile:not(.is-generating)").first()).toBeVisible();
+  await expect(page.locator(".wc-direct-result-tile.is-generating").first()).toBeVisible();
 
   const measure = () =>
     page.evaluate(() => {
@@ -233,6 +247,7 @@ test("gallery layout: three columns, generating tile mirrors result cards, theme
       return {
         galleryW: Math.round(gallery.getBoundingClientRect().width),
         columns: gcs.gridTemplateColumns,
+        tileBg: tile ? getComputedStyle(tile).backgroundColor : null,
         captionColor: caption ? getComputedStyle(caption).color : null,
         modelColor: model ? getComputedStyle(model).color : null,
         tileH: tile ? Math.round(tile.getBoundingClientRect().height) : null,
@@ -248,22 +263,9 @@ test("gallery layout: three columns, generating tile mirrors result cards, theme
     });
 
   const dark = await measure();
-  console.log("PROBE-DARK:", JSON.stringify(dark));
-
-  // 强制切浅色主题（默认 :root token，文字变量变近黑），卡片文字必须仍然可读
-  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-  await page.waitForTimeout(300);
-  const light = await page.evaluate(() => {
-    const tile = document.querySelector(".wc-direct-result-tile") as HTMLElement;
-    const caption = tile?.querySelector(".wc-direct-result-caption") as HTMLElement | null;
-    const model = tile?.querySelector(".wc-direct-result-model") as HTMLElement | null;
-    return {
-      captionColor: caption ? getComputedStyle(caption).color : null,
-      modelColor: model ? getComputedStyle(model).color : null,
-      tileBg: tile ? getComputedStyle(tile).backgroundColor : null,
-    };
-  });
-  console.log("PROBE-LIGHT:", JSON.stringify(light));
+  await page.getByRole("button", { name: "切换到浅色模式" }).click();
+  await expect(page.locator(".wc-app")).toHaveAttribute("data-theme", "light");
+  const light = await measure();
 
   expect(dark.columns.split(" ").length).toBe(3);
   // 生成占位卡与结果卡同构：模型名/提示词/复用按钮齐全，媒体方块同高（视觉对称）
@@ -277,15 +279,17 @@ test("gallery layout: three columns, generating tile mirrors result cards, theme
   expect(dark.resultRefReuseCount).toBe(1);
   // 同一行按钮顶边对齐（漂移 <= 2px）
   expect(dark.aligned).toBe(true);
-  // 浅色主题下卡片文字仍是浅色（亮度 > 0.6）
-  for (const color of [light.captionColor, light.modelColor]) {
-    const m = /rgba?\((\d+), (\d+), (\d+)/.exec(color ?? "");
-    expect(m, `light-mode color should be light: ${color}`).toBeTruthy();
-    const [, r, g, b] = m!.map(Number) as unknown as number[];
-    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    expect(luminance).toBeGreaterThan(0.6);
+  expect(relativeLuminance(dark.tileBg)).toBeLessThan(relativeLuminance(light.tileBg));
+  for (const tile of [dark, light]) {
+    const bg = relativeLuminance(tile.tileBg);
+    for (const color of [tile.captionColor, tile.modelColor]) {
+      const fg = relativeLuminance(color);
+      expect(
+        (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05),
+        color + " on " + tile.tileBg,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   }
-  await page.screenshot({ path: "test-results/probe-light.png" });
 });
 
 test("workbench credits chip shows balance and opens the recharge panel", async ({ page }) => {

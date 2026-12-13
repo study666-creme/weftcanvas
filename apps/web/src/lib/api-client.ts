@@ -1,4 +1,12 @@
 import {
+  publishVideoSchema,
+  videoPostResponseSchema,
+  videoPostPageResponseSchema,
+  videoPostDetailResponseSchema,
+  videoRemovalResponseSchema,
+  type PublishVideoInput,
+} from "@weftcanvas/contracts";
+import {
   agentConnectorListResponseSchema,
   agentConnectorResponseSchema,
   agentConversationDetailResponseSchema,
@@ -1355,5 +1363,73 @@ async function responseError(response: Response) {
     currentRevision !== null && Number.isSafeInteger(currentRevision) && currentRevision > 0
       ? currentRevision
       : null,
+  );
+}
+
+const videoPostsPath = "/api/v1/showcase/videos";
+
+export function canvasAssetUrl(id: string, revision: string, key: string, thumbnail = false) {
+  return (
+    videoPostsPath +
+    "/" +
+    encodeURIComponent(id) +
+    "/canvas/" +
+    encodeURIComponent(revision) +
+    "/" +
+    encodeURIComponent(key) +
+    (thumbnail ? "?variant=thumb" : "")
+  );
+}
+
+export function videoContentUrl(id: string) {
+  return videoPostsPath + "/" + encodeURIComponent(id) + "/content";
+}
+export function videoPosterUrl(id: string) {
+  return videoPostsPath + "/" + encodeURIComponent(id) + "/poster";
+}
+
+export async function listVideoPosts({
+  mine = false,
+  workflow = false,
+  offset = 0,
+  limit = 24,
+  signal,
+}: {
+  mine?: boolean;
+  workflow?: boolean;
+  offset?: number;
+  limit?: number;
+  signal?: AbortSignal;
+} = {}) {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (mine) query.set("mine", "1");
+  if (workflow) query.set("workflow", "1");
+  return (
+    await request(videoPostsPath + "?" + query, videoPostPageResponseSchema, {
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(12000)])
+        : AbortSignal.timeout(12000),
+    })
+  ).data;
+}
+export async function getVideoPost(id: string) {
+  return (
+    await request(videoPostsPath + "/" + encodeURIComponent(id), videoPostDetailResponseSchema)
+  ).data;
+}
+export async function publishVideo(value: PublishVideoInput) {
+  return (
+    await request(
+      videoPostsPath,
+      videoPostResponseSchema,
+      jsonRequest("POST", publishVideoSchema.parse(value)),
+    )
+  ).data;
+}
+export async function withdrawVideo(id: string, onlyWorkflow = false) {
+  await request(
+    videoPostsPath + "/" + encodeURIComponent(id) + (onlyWorkflow ? "/workflow" : ""),
+    videoRemovalResponseSchema,
+    { method: "DELETE" },
   );
 }

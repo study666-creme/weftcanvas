@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   AudioLines,
   ChevronLeft,
@@ -8,7 +8,9 @@ import {
   FolderOpen,
   ImageOff,
   LoaderCircle,
+  Share2,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -18,10 +20,14 @@ import {
   formatRelativeTime,
   type HomeWork,
 } from "../../lib/home-data";
+import { isHomeWorkDeletable } from "../../lib/work-deletion";
+import { prefersInstantMotion } from "../../lib/motion-preference";
+import { rememberVideoFrame } from "../../lib/local-media-thumb";
 import { useToastStore } from "../../state/toast-store";
 import { useHomeMediaSource } from "./home-media-thumb";
 
 const KIND_LABEL = { image: "图片", video: "视频", audio: "音频" } as const;
+const VideoPublication = lazy(() => import("../video-publication"));
 
 const ORIGIN_LABEL = {
   project: "画布项目",
@@ -40,6 +46,7 @@ export function HomeWorkPreview({
   onClose,
   onReusePrompt,
   onOpenProject,
+  onDelete,
 }: {
   works: readonly HomeWork[];
   index: number;
@@ -47,14 +54,21 @@ export function HomeWorkPreview({
   onClose: () => void;
   onReusePrompt: (work: HomeWork) => void;
   onOpenProject: (projectId: string) => void;
+  /** 删除当前作品并关闭预览；画布项目里的作品不在此列。 */
+  onDelete?: (work: HomeWork) => void;
 }) {
   const work = works[index] ?? null;
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const { url, state, markMissing } = useHomeMediaSource(work?.media ?? null, work?.kind ?? null, {
-    thumb: false,
-  });
+  const { url, state, markMissing, retry, missingReason } = useHomeMediaSource(
+    work?.media ?? null,
+    work?.kind ?? null,
+    {
+      thumb: false,
+    },
+  );
   const [copied, setCopied] = useState(false);
+  const [publishing, setPublishing] = useState(false);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -66,6 +80,7 @@ export function HomeWorkPreview({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (publishing) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
@@ -83,7 +98,7 @@ export function HomeWorkPreview({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [index, onClose, onIndexChange, works.length]);
+  }, [index, onClose, onIndexChange, works.length, publishing]);
 
   if (!work) return null;
 
@@ -133,12 +148,28 @@ export function HomeWorkPreview({
           ) : state === "missing" || !url ? (
             <span className="wc-home-preview-placeholder">
               <ImageOff aria-hidden="true" />
-              <small>这份素材不在当前浏览器里，也无法从云端读取</small>
+              <small>
+                {missingReason === "local"
+                  ? "这份文件只登记在这个浏览器里，没有留下字节，也没有可回源的云端地址"
+                  : "云端暂时取不到这份文件，可能正在抖动或文件已过期"}
+              </small>
+              {/* 预览是用户唯一能自救的入口：以前这里只报错，没有重试，用户只能关掉再点开 */}
+              <button type="button" className="wc-home-button" onClick={retry}>
+                重新获取
+              </button>
             </span>
           ) : work.kind === "image" ? (
             <img src={url} alt={work.prompt || work.media.name} onError={markMissing} />
           ) : work.kind === "video" ? (
-            <video src={url} controls autoPlay muted playsInline onError={markMissing} />
+            <video
+              src={url}
+              controls
+              autoPlay={!prefersInstantMotion()}
+              muted
+              playsInline
+              onError={markMissing}
+              onLoadedData={(event) => void rememberVideoFrame(work.media.id, event.currentTarget)}
+            />
           ) : (
             <div className="wc-home-preview-audio">
               <AudioLines aria-hidden="true" />
@@ -229,6 +260,19 @@ export function HomeWorkPreview({
           </dl>
 
           <div className="wc-home-preview-actions">
+            {work.kind === "video" && url && state === "ready" && (
+              <button
+                type="button"
+                className="wc-home-button wc-home-publish-video"
+                onClick={() => {
+                  dialogRef.current?.querySelector("video")?.pause();
+                  setPublishing(true);
+                }}
+              >
+                <Share2 aria-hidden="true" />
+                发布视频
+              </button>
+            )}
             {work.prompt ? (
               <button
                 type="button"
@@ -267,10 +311,31 @@ export function HomeWorkPreview({
                 <Download aria-hidden="true" />
                 <span>下载</span>
               </button>
+              {onDelete && isHomeWorkDeletable(work) ? (
+                <button
+                  type="button"
+                  className="wc-home-button is-danger"
+                  onClick={() => onDelete(work)}
+                >
+                  <Trash2 aria-hidden="true" />
+                  <span>删除</span>
+                </button>
+              ) : null}
             </div>
           </div>
         </aside>
       </div>
+      {publishing && work.kind === "video" && url && (
+        <Suspense fallback={<span role="status">正在打开发布窗口…</span>}>
+          <VideoPublication
+            key={work.key}
+            media={work.media}
+            url={url}
+            origin={work.origin}
+            onClose={() => setPublishing(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

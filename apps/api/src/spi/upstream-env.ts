@@ -43,6 +43,12 @@ export const UPSTREAM_ENV_NAMES = {
     "PROMPT_HUB_GENERATION_STORE_PATH",
   ],
   referenceStorePath: ["CANVAS_UPSTREAM_REFERENCE_STORE_PATH", "PROMPT_HUB_REFERENCE_STORE_PATH"],
+  /**
+   * 上游运营密钥：**只为代理写操作**（如按模型配上游令牌）。画布自己不持有任何
+   * 上游令牌，只是把运营在 /admin/ops 填的值转交给上游后台，所以它必须服务端
+   * 直连、绝不下发浏览器。
+   */
+  adminSecret: ["CANVAS_UPSTREAM_ADMIN_SECRET", "PROMPT_HUB_ADMIN_SECRET"],
 } as const satisfies Record<string, readonly string[]>;
 
 /** 按声明顺序返回第一个非空值。 */
@@ -72,5 +78,6 @@ export function readUpstreamEnv(env: EnvRecord) {
     submissionTimeoutMs: read("submissionTimeoutMs"),
     generationStorePath: read("generationStorePath"),
     referenceStorePath: read("referenceStorePath"),
+    adminSecret: read("adminSecret"),
   };
 }

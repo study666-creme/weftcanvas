@@ -1,8 +1,9 @@
 import type { PublicGenerationJob } from "@weftcanvas/contracts";
 
 import type { WeftcanvasCatalogAdapter } from "../catalog/adapter.js";
-import type { HostedGenerationResult } from "../generation/hosted-result.js";
+import type { HostedGenerationResult, HostedMediaVariant } from "../generation/hosted-result.js";
 import type { MediaService } from "../media/service.js";
+import type { OpsHostedJobRow } from "../ops/service.js";
 import type { MembershipTaskProvider, WalletProvider } from "../wallet/provider.js";
 
 /**
@@ -71,6 +72,11 @@ export type GenerationProvider = {
     failed: number;
     skipped: number;
   }>;
+  /**
+   * 运营后台只读：最近的托管任务，含上游任务号与结算回执。用于客服凭画布任务号
+   * 找到上游任务、核对成败与是否退款。不得返回提示词、请求体或素材字节。
+   */
+  listOpsJobs?(limit: number): Promise<OpsHostedJobRow[]>;
   openMedia?(
     ownerId: string,
     mediaId: string,
@@ -78,6 +84,7 @@ export type GenerationProvider = {
     range?: string,
     projectId?: string,
     signal?: AbortSignal,
+    variant?: HostedMediaVariant,
   ): Promise<HostedGenerationResult<Response>>;
   createReferenceUpload?(
     ownerId: string,

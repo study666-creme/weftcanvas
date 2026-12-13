@@ -852,7 +852,7 @@ export const AgentDrawer = memo(function AgentDrawer() {
               {companionStyle === "whale" ? (
                 <img
                   className="wc-agent-mark-whale"
-                  src="/agent/whale-girl/head.png"
+                  src="/agent/whale-girl/portrait-ink.webp"
                   alt=""
                   draggable={false}
                 />

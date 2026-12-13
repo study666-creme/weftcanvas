@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test("cached server media survives a refresh when the media API is unavailable", async ({
+test("cached server preview survives an offline refresh without pretending to be the original", async ({
   page,
 }) => {
   const mediaId = "server-cached-image";
@@ -34,14 +34,15 @@ test("cached server media survives a refresh when the media API is unavailable",
   const image = page.locator(`img[alt="server-result.png"]`);
   await expectLoadedImage(image);
   await expect
-    .poll(() => readCachedMedia(page, mediaId))
+    .poll(() => readCachedMedia(page, mediaId, true))
     .toEqual({
-      id: mediaId,
-      source: "server",
+      id: mediaId + "@1",
+      source: "preview",
       blobSize: PIXEL.length,
       blobType: "image/png",
     });
 
+  expect(await readCachedMedia(page, mediaId)).toBeNull();
   const readsBeforeRefresh = mediaReads;
   mediaAvailable = false;
   await page.reload();
@@ -72,7 +73,8 @@ test("completed server media shows an explicit loading state and appears without
     '.react-flow__node-weftcanvas:has(.wc-node-wrap[data-node-kind="image"])',
   );
   await expect(imageNode.getByText("结果已生成，正在载入")).toBeVisible();
-  await expect(imageNode.locator('img[alt="server-result.png"]')).toHaveCount(1);
+  // Never expose an empty src/broken image while the decoder is pending.
+  await expect(imageNode.locator('img[alt="server-result.png"]')).toHaveCount(0);
 
   releaseMedia();
   await expectLoadedImage(imageNode.locator('img[alt="server-result.png"]'));
@@ -151,37 +153,45 @@ async function activeImageMediaId(page: Page) {
   });
 }
 
-async function readCachedMedia(page: Page, mediaId: string) {
-  return page.evaluate(async (id) => {
-    const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      // 与 media-database.ts 的 DATABASE_VERSION 保持一致：用更低的版本打开
-      // 已存在的库会直接抛 VersionError。
-      const request = indexedDB.open("weftcanvas-media", 2);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      const record = await new Promise<{
-        id: string;
-        source: string;
-        blob: Blob;
-      } | null>((resolve, reject) => {
-        const request = database.transaction("media", "readonly").objectStore("media").get(id);
-        request.onsuccess = () => resolve(request.result ?? null);
+async function readCachedMedia(page: Page, mediaId: string, thumbnail = false) {
+  return page.evaluate(
+    async ({ id, thumbnail }) => {
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        // 与 media-database.ts 的 DATABASE_VERSION 保持一致：用更低的版本打开
+        // 已存在的库会直接抛 VersionError。
+        const request = indexedDB.open("weftcanvas-media", 2);
+        request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-      return record
-        ? {
-            id: record.id,
-            source: record.source,
-            blobSize: record.blob.size,
-            blobType: record.blob.type,
-          }
-        : null;
-    } finally {
-      database.close();
-    }
-  }, mediaId);
+      try {
+        const record = await new Promise<{
+          id: string;
+          mediaId: string;
+          source: string;
+          blob: Blob;
+        } | null>((resolve, reject) => {
+          const name = thumbnail ? "media-thumbs" : "media";
+          const request = database
+            .transaction(name, "readonly")
+            .objectStore(name)
+            .get(thumbnail ? id + "@1" : id);
+          request.onsuccess = () => resolve(request.result ?? null);
+          request.onerror = () => reject(request.error);
+        });
+        return record
+          ? {
+              id: thumbnail ? record.mediaId : record.id,
+              source: thumbnail ? "preview" : record.source,
+              blobSize: record.blob.size,
+              blobType: record.blob.type,
+            }
+          : null;
+      } finally {
+        database.close();
+      }
+    },
+    { id: mediaId, thumbnail },
+  );
 }
 
 async function ageCachedMedia(page: Page, mediaId: string) {

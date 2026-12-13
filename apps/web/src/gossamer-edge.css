@@ -38,7 +38,7 @@
 }
 
 /* —— 基底连线（BaseEdge）：一根丝，放大不涨粗、缩小不消失 —— */
-:root[data-edge-path-style="gossamer"] .react-flow__edge-path {
+:root[data-edge-path-style="gossamer"] .wc-workspace .wc-edge-renderer .react-flow__edge-path {
   stroke: var(--wc-gossamer-base);
   stroke-width: 1;
   stroke-linecap: round;
@@ -46,12 +46,20 @@
   filter: none;
 }
 
-:root[data-edge-path-style="gossamer"] .react-flow__edge:hover .react-flow__edge-path {
+:root[data-edge-path-style="gossamer"]
+  .wc-workspace
+  .react-flow__edge:hover
+  .wc-edge-renderer
+  .react-flow__edge-path {
   stroke: var(--wc-gossamer-hover);
   stroke-width: 1.2;
 }
 
-:root[data-edge-path-style="gossamer"] .react-flow__edge.selected .react-flow__edge-path {
+:root[data-edge-path-style="gossamer"]
+  .wc-workspace
+  .react-flow__edge.selected
+  .wc-edge-renderer
+  .react-flow__edge-path {
   stroke: var(--wc-gossamer-bright);
   stroke-width: 1.4;
 }
@@ -127,23 +135,14 @@
 }
 
 /* —— 落点反馈必须活过换肤：颜色沿用 ui-polish 的 success，只把 2.2 收细 —— */
-:root[data-edge-path-style="gossamer"] .wc-connection-preview.is-valid .wc-connection-preview-base,
-:root[data-edge-path-style="gossamer"]
-  .wc-workspace:has(.is-connection-drop-target)
-  .wc-connection-preview-base {
+:root[data-edge-path-style="gossamer"] .wc-connection-preview.is-valid .wc-connection-preview-base {
   stroke: color-mix(in srgb, var(--wc-success) 76%, var(--wc-text));
   stroke-width: 1.6;
 }
 
 :root[data-edge-path-style="gossamer"] .wc-connection-preview.is-valid .wc-edge-energy--preview,
 :root[data-edge-path-style="gossamer"]
-  .wc-workspace:has(.is-connection-drop-target)
-  .wc-edge-energy--preview,
-:root[data-edge-path-style="gossamer"]
   .wc-connection-preview.is-valid
-  .wc-edge-star-inbound--target,
-:root[data-edge-path-style="gossamer"]
-  .wc-workspace:has(.is-connection-drop-target)
   .wc-edge-star-inbound--target {
   stroke: color-mix(in srgb, var(--wc-success) 72%, var(--wc-text));
 }

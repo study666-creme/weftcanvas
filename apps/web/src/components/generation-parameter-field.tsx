@@ -257,6 +257,11 @@ export function generationParameterOptionLabel(
   if (typeof option === "string") {
     const metaLabel = generationParameterOptionMetaLabel(parameter, option);
     if (metaLabel) return metaLabel;
+    if (option === "auto") return "自动";
+    if (parameter.name === "background") {
+      if (option === "transparent") return "透明";
+      if (option === "opaque") return "不透明";
+    }
     const ratio = pixelSizeToRatio(option);
     if (ratio) return ratio;
   }

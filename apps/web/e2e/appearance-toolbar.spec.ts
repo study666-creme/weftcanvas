@@ -30,14 +30,14 @@ test("UI settings separate visual previews from interaction preferences and pers
   expect(settingsBounds).not.toBeNull();
   expect(settingsBounds!.height).toBeGreaterThan(280);
   await expect(settings.getByRole("group", { name: "新建媒体节点默认画幅" })).toBeVisible();
-  // 疏朗 / 无界 / 经典 / 纯黑 / 巨幕 / 敛锋
+  // 疏朗 / 无界 / 经典 / 纯黑 / 巨幕 / 敛锋 / 取景
   await expect(settings.getByRole("group", { name: "节点样式" }).getByRole("button")).toHaveCount(
-    6,
+    7,
   );
-  // 疏朗 / 无界 / 经典 / 纯黑（巨幕只进节点档，界面档没有敛锋）
+  // 疏朗 / 无界 / 经典 / 纯黑 / 舷窗（巨幕只进节点档，界面档没有敛锋）
   await expect(
     settings.getByRole("group", { name: "界面与功能栏样式" }).getByRole("button"),
-  ).toHaveCount(4);
+  ).toHaveCount(5);
   await expect(settings.getByRole("button", { name: "深空", exact: true })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "灵境", exact: true })).toHaveCount(0);
   await expect(page.locator("html")).toHaveAttribute("data-canvas-style", "facet");
@@ -53,7 +53,7 @@ test("UI settings separate visual previews from interaction preferences and pers
   await expect(settings.locator('button[aria-pressed="true"]:visible')).toHaveCount(6);
 
   const effectChoices = settings.locator(".wc-generation-effect-choice");
-  await expect(effectChoices).toHaveCount(4);
+  await expect(effectChoices).toHaveCount(5);
   await expect(effectChoices.nth(0).locator(".is-primary")).toHaveCSS(
     "animation-name",
     "wc-preview-beam",
@@ -114,6 +114,8 @@ test("UI settings separate visual previews from interaction preferences and pers
   await expect(settings.getByRole("group", { name: "主题配色" })).toHaveCount(0);
   await expect(settings.getByRole("group", { name: "配色方案" }).getByRole("button")).toHaveText([
     "石墨",
+    "鸢尾",
+    "月岩",
     "墨黑",
     "素陶",
     "糖彩",
@@ -221,10 +223,19 @@ test("UI settings separate visual previews from interaction preferences and pers
 
   await dock.getByLabel("平移画布").click();
   await expect(page.locator(".wc-workspace")).toHaveClass(/is-space-pan/);
-  // 原生指针在自绘光标档位下统一是 none（样式表把 body 的 cursor 关掉，由 DOM
-  // 光标顶替），所以这里不能再拿 pane 的 grab/pointer 做断言；在暂停/恢复之间
-  // 真正要钉的是星点流动画的播放状态。
+  // Arming pan must not stop every animation or invalidate all edges.
+  // Suppress decoration only once the viewport actually moves.
+  await expect(inbound.first()).toHaveCSS("animation-play-state", "running");
+  await page.mouse.move(330, 320);
+  await page.mouse.down();
+  await page.mouse.move(366, 340, { steps: 4 });
+  await expect(page.locator(".wc-workspace")).toHaveClass(/is-viewport-moving/);
   await expect(inbound.first()).toHaveCSS("animation-play-state", "paused");
+  await page.mouse.up();
+  await expect(inbound.first()).toHaveCSS("animation-play-state", "running");
+  // After interacting with the pane, Space must not unpin the toolbar tool.
+  await page.keyboard.press("Space");
+  await expect(page.locator(".wc-workspace")).toHaveClass(/is-space-pan/);
   await dock.getByLabel("平移画布").click();
   await expect(inbound.first()).toHaveCSS("animation-play-state", "running");
   await page.screenshot({ path: testInfo.outputPath("appearance-toolbar-stardust.png") });
@@ -501,6 +512,8 @@ test("UI settings remain usable on a narrow viewport", async ({ page }, testInfo
   await expect(settings.getByRole("group", { name: "主题配色" })).toHaveCount(0);
   await expect(settings.getByRole("group", { name: "配色方案" }).getByRole("button")).toHaveText([
     "石墨",
+    "鸢尾",
+    "月岩",
     "墨黑",
     "素陶",
     "糖彩",

@@ -160,8 +160,8 @@ test("dense canvas keeps pan feedback responsive and selected-edge energy bounde
   await expect(visibleNodes.first()).toBeVisible();
   expect(await visibleNodes.count()).toBeGreaterThan(40);
   const ambientEnergy = page.locator(".wc-edge-effect--stardust.is-ambient");
-  await expect.poll(() => ambientEnergy.count()).toBeGreaterThan(0);
-  expect(await ambientEnergy.count()).toBeLessThanOrEqual(12);
+  // 星点只在选中时激活；大画布不挂载任何常驻粒子。
+  await expect(ambientEnergy).toHaveCount(0);
   await expect(page.locator(".wc-edge-gravity-depth")).toHaveCount(0);
   expect(
     await page.locator(".wc-edge-renderer.is-soft-curve .react-flow__edge-path").count(),
@@ -179,7 +179,7 @@ test("dense canvas keeps pan feedback responsive and selected-edge energy bounde
   const activeEnergy = page.locator(".wc-edge-effect--stardust.is-active");
   await expect.poll(() => activeEnergy.count()).toBeGreaterThan(0);
   expect(await activeEnergy.count()).toBeLessThanOrEqual(2);
-  expect(await page.locator(".wc-edge-effect--stardust").count()).toBeLessThanOrEqual(14);
+  expect(await page.locator(".wc-edge-effect--stardust").count()).toBeLessThanOrEqual(2);
   await expect(activeEnergy.first().locator(".wc-edge-star-inbound")).toHaveCount(2);
   await expect(activeEnergy.first().locator(".wc-edge-star-inbound").first()).toHaveCSS(
     "animation-play-state",

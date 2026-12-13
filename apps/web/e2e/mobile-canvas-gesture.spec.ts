@@ -31,6 +31,7 @@ test.beforeEach(async ({ page }) => {
 
   await seedEmptyProject(page);
   await page.goto("/canvas");
+  await expect(page.locator(".wc-workspace")).toBeVisible();
   await expect(page.locator(".wc-canvas-entry-loader")).toHaveCount(0, { timeout: 6_000 });
 });
 
@@ -146,7 +147,11 @@ test("two-finger navigation can start on a node and leaves node dragging usable"
   context,
 }) => {
   const client = await context.newCDPSession(page);
-  await page.locator(".wc-create-rail-node-group button").first().click();
+  const add = page.getByRole("button", { name: "添加节点", exact: true });
+  await add.tap();
+  await expect(add).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("menuitem", { name: "添加文本节点" }).tap();
+  await expect(add).toHaveAttribute("aria-expanded", "false");
 
   const node = page.locator(".react-flow__node-weftcanvas");
   await expect(node).toHaveCount(1);
@@ -242,6 +247,7 @@ test("mobile canvas controls stay inside the viewport without overlapping", asyn
     ".wc-edit-dock",
     ".wc-zoom-control",
   ];
+  await expect(page.locator(selectors.join(","))).toHaveCount(selectors.length);
   const boxes = await page.locator(selectors.join(",")).evaluateAll(
     (elements, candidates) =>
       Object.fromEntries(

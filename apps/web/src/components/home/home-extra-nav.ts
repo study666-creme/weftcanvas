@@ -1,3 +1,5 @@
+export const CARD_LIBRARY_SITE_URL = "";
+
 export type HomeExtraNavItem = {
   href: string;
   label: string;

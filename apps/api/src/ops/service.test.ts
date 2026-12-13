@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ModelHealth } from "@weftcanvas/contracts";
 
 import { CanvasOpsService, OPS_STALE_INFLIGHT_MS, OPS_WINDOW_HOURS } from "./service.js";
+import type { OpsHostedJobRow } from "./service.js";
 import type { OpsJobRow, OpsStore, OpsUserQuery } from "./store.js";
 
 const NOW = Date.parse("2026-10-13T12:00:00.000Z");
@@ -45,9 +46,11 @@ function setup(options: {
   store?: Partial<OpsStore>;
   health?: Map<string, ModelHealth>;
   catalogFails?: boolean;
+  listHostedJobs?: (limit: number) => Promise<OpsHostedJobRow[]>;
 }) {
   const service = new CanvasOpsService({
     store: fakeStore(options.store),
+    ...(options.listHostedJobs ? { listHostedJobs: options.listHostedJobs } : {}),
     ...(options.health ? { modelHealth: { get: async () => options.health! } } : {}),
     readCatalogStatus: options.catalogFails
       ? async () => {
@@ -112,6 +115,40 @@ describe("CanvasOpsService", () => {
     expect(seen).toBe(50);
     await service.recentJobs("all", -5);
     expect(seen).toBe(1);
+  });
+
+  it("filters hosted jobs by status and stays empty without a provider", async () => {
+    const bare = setup({}).service;
+    expect(await bare.hostedJobs("failed", 20)).toEqual([]);
+
+    let requested = -1;
+    const row = (id: string, status: string): OpsHostedJobRow => ({
+      id,
+      ownerId: "owner-1",
+      modelId: "m-1",
+      modelLabel: "模型一",
+      modality: "image",
+      status,
+      errorCode: status === "failed" ? "GENERATION_FAILED" : null,
+      upstreamJobId: `upstream-${id}`,
+      chargedCredits: 170,
+      refunded: status === "failed" ? false : null,
+      createdAt: new Date(NOW).toISOString(),
+      updatedAt: new Date(NOW).toISOString(),
+    });
+    const { service } = setup({
+      listHostedJobs: async (limit) => {
+        requested = limit;
+        return [row("a", "completed"), row("b", "failed"), row("c", "failed")];
+      },
+    });
+
+    // 先向 provider 要满 200 条再按状态过滤，免得「失败」筛选漏掉更早的失败任务。
+    const failed = await service.hostedJobs("failed", 1);
+    expect(requested).toBe(200);
+    expect(failed.map((r) => r.id)).toEqual(["b"]);
+    const all = await service.hostedJobs("all", 9_999);
+    expect(all.map((r) => r.id)).toEqual(["a", "b", "c"]);
   });
 
   it("stale window is shared with the alert watchdog (30 minutes)", () => {

@@ -275,6 +275,15 @@
   background: var(--wc-surface-strong);
 }
 
+/* XYFlow positions the world by transform. overflow:hidden still accepts
+   scrollIntoView/focus jumps, briefly shifting every control until its
+   scroll handler resets the root. Clip only the outer world, never editors. */
+@supports (overflow: clip) {
+  .wc-workspace .wc-flow-shell > .react-flow {
+    overflow: clip !important;
+  }
+}
+
 .wc-flow-shell {
   position: relative;
   width: 100%;
@@ -415,16 +424,18 @@
 
 .wc-canvas-zoom-dot-grid {
   position: absolute;
-  inset: 0;
+  inset: 0 -192px -192px 0;
   z-index: 0;
   contain: paint;
+  transform: translate(
+    calc(var(--wc-zoom-dot-grid-x) - var(--wc-zoom-dot-grid-size)),
+    calc(var(--wc-zoom-dot-grid-y) - var(--wc-zoom-dot-grid-size))
+  );
   background:
-    radial-gradient(circle at center, rgb(255 255 255 / 12%) 0.9px, transparent 1.45px)
-      var(--wc-zoom-dot-grid-x) var(--wc-zoom-dot-grid-y) / var(--wc-zoom-dot-grid-size)
-      var(--wc-zoom-dot-grid-size),
+    radial-gradient(circle at center, rgb(255 255 255 / 12%) 0.9px, transparent 1.45px) 0 0 /
+      var(--wc-zoom-dot-grid-size) var(--wc-zoom-dot-grid-size),
     radial-gradient(circle at center, rgb(255 255 255 / 5.5%) 0.9px, transparent 1.45px)
-      calc(var(--wc-zoom-dot-grid-x) + var(--wc-zoom-dot-grid-half-size))
-      calc(var(--wc-zoom-dot-grid-y) + var(--wc-zoom-dot-grid-half-size)) /
+      var(--wc-zoom-dot-grid-half-size) var(--wc-zoom-dot-grid-half-size) /
       var(--wc-zoom-dot-grid-size) var(--wc-zoom-dot-grid-size),
     #0d0d0d;
   pointer-events: none;
@@ -437,12 +448,10 @@
 
 :root[data-theme="light"] .wc-canvas-zoom-dot-grid {
   background:
-    radial-gradient(circle at center, rgb(37 46 40 / 15%) 0.9px, transparent 1.45px)
-      var(--wc-zoom-dot-grid-x) var(--wc-zoom-dot-grid-y) / var(--wc-zoom-dot-grid-size)
-      var(--wc-zoom-dot-grid-size),
+    radial-gradient(circle at center, rgb(37 46 40 / 15%) 0.9px, transparent 1.45px) 0 0 /
+      var(--wc-zoom-dot-grid-size) var(--wc-zoom-dot-grid-size),
     radial-gradient(circle at center, rgb(37 46 40 / 7%) 0.9px, transparent 1.45px)
-      calc(var(--wc-zoom-dot-grid-x) + var(--wc-zoom-dot-grid-half-size))
-      calc(var(--wc-zoom-dot-grid-y) + var(--wc-zoom-dot-grid-half-size)) /
+      var(--wc-zoom-dot-grid-half-size) var(--wc-zoom-dot-grid-half-size) /
       var(--wc-zoom-dot-grid-size) var(--wc-zoom-dot-grid-size),
     var(--wc-background-canvas);
 }
@@ -575,11 +584,11 @@
  * 项目一打开就是 60 张常驻合成层 + 60 次动画重播，直接吃掉首帧与平移预算。
  */
 .wc-node-entering .wc-node-surface {
-  animation: wc-node-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: wc-node-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .wc-node-entering .wc-node-type-label {
-  animation: wc-node-label-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) 40ms both;
+  animation: wc-node-label-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) 40ms backwards;
 }
 
 /*
@@ -588,7 +597,8 @@
  * 不同，回视口时零重建；端口的 handleBounds 仍在 nodeLookup 里，连线几何
  * 与小地图不受影响。
  */
-.wc-node-wrap[data-wc-node-absent="true"] {
+.react-flow__edges [data-wc-edge-absent],
+.react-flow__node:not(.selected, .dragging) .wc-node-wrap[data-wc-node-absent="true"] {
   display: none !important;
 }
 
@@ -1603,6 +1613,23 @@ body.is-canvas-node-dragging
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wc-text) 10%, transparent);
 }
 
+.wc-node-action-toolbar button[data-toolbar-action="publish-video"] {
+  width: auto;
+  display: flex;
+  padding: 0 10px;
+  gap: 6px;
+  align-items: center;
+  color: var(--wc-selection);
+  background: color-mix(in srgb, var(--wc-selection) 10%, transparent);
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.wc-node-action-toolbar button[data-toolbar-action="publish-video"]:hover {
+  background: color-mix(in srgb, var(--wc-selection) 16%, transparent);
+  color: var(--wc-text);
+}
 .wc-node-action-toolbar button[data-toolbar-action="generate"] {
   color: color-mix(in srgb, var(--node-accent) 78%, var(--wc-text-secondary));
   background: color-mix(in srgb, var(--node-accent-soft) 42%, transparent);
@@ -1637,8 +1664,6 @@ body.is-canvas-node-dragging
 
 .wc-node-prompt-shell,
 .wc-node-config-shell {
-  --wc-node-overlay-x: 0px;
-  --wc-node-overlay-y: 0px;
   --wc-node-overlay-width: min(760px, calc(100vw - 32px));
   --wc-node-overlay-max-height: calc(100vh - 24px);
   --wc-node-prompt-height: 216px;
@@ -1652,11 +1677,9 @@ body.is-canvas-node-dragging
   max-width: calc(100vw - 32px);
   max-height: min(calc(100vh - 24px), var(--wc-node-overlay-max-height));
   opacity: 0;
-  transform: translate3d(var(--wc-node-overlay-x), var(--wc-node-overlay-y), 0);
-  transition:
-    transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    width 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 90ms ease;
+  /* Position follows the node exactly, including during trackpad pans.
+     Only the content reveal may ease; its hitbox never chases the pointer. */
+  transition: opacity 130ms cubic-bezier(0.2, 0.8, 0.2, 1);
   pointer-events: auto;
 }
 
@@ -1682,7 +1705,9 @@ body.is-canvas-node-dragging
 
 /* 连线手势期间自动收起节点编辑浮层，松开后再出现，避免挡住落点。 */
 body.is-canvas-connection-dragging .wc-node-prompt-shell,
-body.is-canvas-connection-dragging .wc-node-config-shell {
+body.is-canvas-connection-dragging .wc-node-config-shell,
+body.is-canvas-select-through .wc-node-prompt-shell:not(.wc-original-inspector),
+body.is-canvas-select-through .wc-node-config-shell {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
@@ -1723,7 +1748,7 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
   height: 100%;
   min-height: 0;
   max-height: none;
-  padding: 17px 19px 13px;
+  padding: 17px 44px 13px 19px;
   overflow-y: auto;
   border: 0;
   outline: 0;
@@ -1840,6 +1865,79 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
 
 .wc-node-prompt-editor:focus {
   background: color-mix(in srgb, var(--wc-text) 1.5%, transparent);
+}
+
+/* 展开提示词：节点旁的小框换成居中大面板（同一个编辑器，不换实例）。 */
+.wc-node-prompt-row {
+  position: relative;
+}
+
+.wc-node-prompt-expand {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--wc-border-strong) 62%, transparent);
+  border-radius: 7px;
+  color: var(--wc-text-secondary);
+  background: color-mix(in srgb, var(--wc-surface-raised) 84%, transparent);
+  cursor: pointer;
+  opacity: 0.7;
+  transition:
+    opacity 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.wc-node-prompt-expand:hover,
+.wc-node-prompt-expand:focus-visible {
+  border-color: var(--wc-border-strong);
+  color: var(--wc-text);
+  opacity: 1;
+}
+
+.wc-node-prompt-expand svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.9;
+}
+
+/* 遮罩只压暗画布；侧边面板/抽屉层级更高，仍然可以直接用。 */
+.wc-node-prompt-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  background: color-mix(in srgb, var(--wc-canvas) 34%, transparent);
+}
+
+.wc-node-prompt-shell--expanded {
+  top: 50%;
+  left: 50%;
+  width: min(900px, calc(100vw - 48px));
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
+  transform: translate(-50%, -50%) !important;
+  transition: opacity 90ms ease;
+}
+
+.wc-node-prompt-shell--expanded .wc-node-prompt-composer {
+  max-height: calc(100vh - 48px);
+}
+
+.wc-node-prompt-shell--expanded .wc-node-prompt-row {
+  height: clamp(280px, 56vh, 560px);
+  max-height: none;
+}
+
+.wc-node-prompt-shell--expanded .wc-node-prompt-editor {
+  padding: 22px 52px 18px 24px;
+  font-size: 15px;
+  line-height: 1.7;
 }
 
 .wc-node-reference-chips {
@@ -3718,222 +3816,6 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
   padding: 10px;
 }
 
-.wc-card-preview-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wc-card-preview-count {
-  flex: 0 0 auto;
-  color: var(--wc-text-tertiary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.wc-card-preview-close:hover {
-  color: var(--wc-text);
-  background: var(--wc-surface-strong);
-}
-
-.wc-card-preview-close svg {
-  width: 15px;
-  height: 15px;
-}
-
-.wc-card-preview-canvas > img {
-  display: block;
-  max-width: 100%;
-  max-height: 100%;
-  border-radius: 6px;
-  object-fit: contain;
-  box-shadow: 0 10px 34px rgb(0 0 0 / 34%);
-}
-
-.wc-card-preview-state {
-  display: grid;
-  place-items: center;
-  gap: 8px;
-  color: var(--wc-text-tertiary);
-  font-size: 11.5px;
-  text-align: center;
-}
-
-.wc-card-preview-state svg {
-  width: 18px;
-  height: 18px;
-}
-
-.wc-card-preview-retry:hover {
-  color: var(--wc-text);
-  border-color: var(--wc-accent);
-}
-
-.wc-card-preview-retry svg {
-  width: 12px;
-  height: 12px;
-}
-
-.wc-card-preview-nav:hover {
-  border-color: color-mix(in srgb, var(--wc-accent) 52%, transparent);
-  background: var(--wc-surface-raised);
-}
-
-.wc-card-preview-nav.is-prev {
-  left: 12px;
-}
-
-.wc-card-preview-nav.is-next {
-  right: 12px;
-}
-
-.wc-card-preview-nav svg {
-  width: 16px;
-  height: 16px;
-  transition: transform var(--wc-dur-hover) var(--wc-ease-out);
-}
-
-/* 箭头朝翻页方向让半拍，提示「这边还有图」。按钮本体的 translateY(-50%)
-   在容器上，箭头位移不会破坏垂直居中。 */
-.wc-card-preview-nav.is-prev:hover svg {
-  transform: translateX(-2px);
-}
-
-.wc-card-preview-nav.is-next:hover svg {
-  transform: translateX(2px);
-}
-
-.wc-card-preview-thumbstrip button {
-  flex: 0 0 auto;
-  width: 46px;
-  height: 36px;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--wc-border) 82%, transparent);
-  border-radius: 5px;
-  background: var(--wc-surface-strong);
-  cursor: pointer;
-  opacity: 0.62;
-  transform: translateY(0);
-  transition:
-    opacity var(--wc-dur-hover) var(--wc-ease-out),
-    transform var(--wc-dur-hover) var(--wc-ease-out),
-    border-color var(--wc-dur-hover) var(--wc-ease-out);
-}
-
-.wc-card-preview-thumbstrip button:hover {
-  opacity: 1;
-  transform: translateY(-1px);
-}
-
-/* 当前图抬起一格 + 品牌色描边，翻页时眼睛不用重新找。 */
-.wc-card-preview-thumbstrip button.is-active {
-  border-color: color-mix(in srgb, var(--wc-brand) 62%, var(--wc-border));
-  opacity: 1;
-  transform: translateY(-1px);
-}
-
-.wc-card-preview-thumbstrip img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.wc-card-preview-meta {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  color: var(--wc-text-tertiary);
-  font-size: 11px;
-}
-
-.wc-card-preview-meta > span {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 4px;
-}
-
-.wc-card-preview-meta svg {
-  width: 12px;
-  height: 12px;
-  flex: 0 0 auto;
-}
-
-.wc-card-preview-prompt-block {
-  display: flex;
-  flex: 1 1 auto;
-  min-height: 0;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.wc-card-preview-prompt-label {
-  flex: 0 0 auto;
-  color: var(--wc-text-tertiary);
-  font-size: 10px;
-  font-weight: 620;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.wc-card-preview-actions {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.wc-card-preview-action.is-primary {
-  border: 1px solid color-mix(in srgb, var(--wc-accent) 46%, transparent);
-  color: var(--wc-text);
-  background: color-mix(in srgb, var(--wc-accent) 16%, var(--wc-surface-raised));
-}
-
-.wc-card-preview-action.is-primary:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--wc-accent) 62%, transparent);
-  background: color-mix(in srgb, var(--wc-accent) 24%, var(--wc-surface-raised));
-  transform: translateY(-0.5px);
-}
-
-.wc-card-preview-action.is-secondary {
-  border: 1px solid color-mix(in srgb, var(--wc-border-strong) 78%, transparent);
-  color: var(--wc-text-secondary);
-  background: transparent;
-}
-
-.wc-card-preview-action.is-secondary:hover:not(:disabled) {
-  color: var(--wc-text);
-  background: var(--wc-surface-strong);
-}
-
-.wc-card-preview-action:disabled {
-  cursor: default;
-  opacity: 0.55;
-}
-
-.wc-card-preview-action.is-busy:disabled {
-  cursor: wait;
-  opacity: 0.72;
-}
-
-.wc-card-preview-action svg {
-  width: 14px;
-  height: 14px;
-}
-
-.wc-card-preview-footnote {
-  flex: 0 0 auto;
-  color: var(--wc-text-tertiary);
-  font-size: 10.5px;
-}
-
 .wc-card-hover-preview img,
 .wc-card-hover-preview video {
   flex: 1 1 auto;
@@ -4184,36 +4066,38 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
 
 .wc-asset-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
   align-content: start;
-  gap: 10px;
-  padding: 10px;
+  gap: 12px;
+  padding: 12px;
 }
 
-/* 资产卡：左侧竖版缩略图，右侧「信息 / 分类 + 操作」两行。
-   缩略图用 contain 完整展示整张画面（竖版短剧素材以前被 cover 裁成"只有一半"）；
-   操作按钮收进统一分组，不再各自飘在角落。 */
+/* 资产卡（2026-11-21 重做）。
+   旧版是「左侧 84px 缩略图 + 右侧两行信息」，缩略图用 contain 完整展示，
+   16:9 / 9:16 素材上下必然留一条底色，一排看过去就是一条条白边，最显廉价。
+   现改为竖版画廊卡：4:3 封面用 cover 铺满（被裁掉的部分由悬停大图补齐），
+   信息与操作落在封面上/下，卡片本身不再出现任何留白条。 */
 .wc-asset-item {
   position: relative;
-  display: grid;
+  display: flex;
   min-width: 0;
-  height: 106px;
-  grid-template-columns: 84px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) 30px;
-  align-items: center;
-  gap: 6px 10px;
-  padding: 6px;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--wc-border);
-  border-radius: 9px;
-  background: var(--wc-surface-muted);
+  border-radius: 12px;
+  background: var(--wc-surface-raised);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.02);
   transition:
-    border-color 140ms ease,
-    background-color 140ms ease;
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    transform 120ms ease;
+  contain: layout paint;
 }
 
 .wc-asset-item:hover {
   border-color: var(--wc-border-strong);
-  background: color-mix(in srgb, var(--wc-surface-muted) 66%, var(--wc-surface-raised));
+  box-shadow: 0 10px 24px -18px rgb(0 0 0 / 0.5);
+  transform: translateY(-1px);
 }
 
 .wc-asset-item:focus-visible {
@@ -4226,36 +4110,61 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
   pointer-events: none;
 }
 
-/* 编辑提示词时让卡片长高，编辑器独占右列，文本域不会被固定高度挤扁。 */
+/* 编辑提示词时让卡片长高，编辑器独占正文区，文本域不会被固定高度挤扁。 */
 .wc-asset-item.is-editing {
-  height: auto;
+  transform: none;
 }
 
 .wc-asset-item.is-editing .wc-asset-item-body {
-  grid-row: 1 / 3;
-  align-self: stretch;
+  padding-bottom: 10px;
 }
 
 .wc-asset-preview {
-  grid-row: 1 / 3;
-  align-self: stretch;
   position: relative;
   display: grid;
-  width: 84px;
+  width: 100%;
+  aspect-ratio: 4 / 3;
   place-items: center;
   overflow: hidden;
-  border-radius: 7px;
   color: var(--wc-text-tertiary);
-  background: color-mix(in srgb, var(--wc-surface-strong) 68%, var(--wc-canvas));
+  background:
+    radial-gradient(
+      120% 100% at 50% 0%,
+      color-mix(in srgb, var(--wc-surface-strong) 66%, transparent),
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--wc-surface-strong) 76%, var(--wc-canvas));
 }
 
-/* contain：整张图 / 整帧视频都看得见，不再裁成"只有一半"。 */
+/* cover：封面铺满、不出现上下白边；完整画面交给悬停大图。 */
 .wc-asset-preview img,
 .wc-asset-preview video {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
+  object-position: center;
+}
+
+.wc-asset-preview video {
+  pointer-events: none;
+}
+
+/* 悬停时压一层极浅的底渐变，给「拖到画布」提示和画廊角标托底。 */
+.wc-asset-preview::before {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 0;
+  height: 54%;
+  background: linear-gradient(180deg, transparent, rgb(12 14 14 / 0.42));
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.wc-asset-item:hover .wc-asset-preview::before {
+  opacity: 1;
 }
 
 .wc-asset-preview svg {
@@ -4266,36 +4175,59 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
 
 .wc-asset-gallery-badge {
   position: absolute;
-  right: 3px;
-  bottom: 3px;
-  padding: 0 4px;
-  border-radius: 4px;
+  z-index: 2;
+  right: 6px;
+  bottom: 6px;
+  padding: 0 5px;
+  border-radius: 5px;
   color: #fff;
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 600;
-  line-height: 14px;
-  background: rgb(15 18 17 / 0.72);
+  line-height: 15px;
+  background: rgb(15 18 17 / 0.68);
+  backdrop-filter: blur(2px);
+}
+
+.wc-asset-video-badge {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: rgb(15 18 17 / 0.55);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.wc-asset-video-badge svg {
+  width: 14px;
+  height: 14px;
 }
 
 .wc-asset-item-body {
-  grid-column: 2;
-  grid-row: 1;
   min-width: 0;
+  padding: 9px 10px 0;
 }
 
 .wc-asset-item-copy {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .wc-asset-item-copy strong {
   display: block;
   overflow: hidden;
   color: var(--wc-text);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 620;
+  letter-spacing: -0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -4313,12 +4245,12 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
 }
 
 .wc-asset-item-footer {
-  grid-column: 2;
-  grid-row: 2;
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 6px;
+  margin-top: auto;
+  padding: 7px 8px 8px;
 }
 
 .wc-asset-item-actions {
@@ -4330,8 +4262,8 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
 
 .wc-asset-action {
   display: grid;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   place-items: center;
   border: 1px solid var(--wc-border);
@@ -4375,7 +4307,18 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
 /* 提示词资产：没有媒体文件，用文字块占位；媒体资产也能挂提示词。 */
 .wc-asset-preview--prompt {
   color: var(--wc-text-secondary);
-  background: color-mix(in srgb, var(--wc-accent-soft) 46%, var(--wc-surface-muted));
+  background:
+    linear-gradient(
+      160deg,
+      color-mix(in srgb, var(--wc-accent-soft) 52%, transparent),
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--wc-surface-strong) 70%, var(--wc-canvas));
+}
+
+.wc-asset-preview--prompt svg {
+  width: 22px;
+  height: 22px;
 }
 
 .wc-asset-item-prompt {
@@ -4384,9 +4327,81 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
   overflow: hidden;
   color: var(--wc-text-secondary);
   font-size: 10px;
-  line-height: 1.4;
+  line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+/* 拖拽跟手小卡（lib/asset-drag-ghost.ts）。
+   原生拖影是一张 250px 的卡片快照，跟着光标走时既挡视线又发黏；这里换成
+   44px 缩略图 + 标题的轻量卡，全部走 translate3d，合成层里只有这一小块。 */
+.wc-drag-ghost {
+  position: fixed;
+  z-index: 2147483000;
+  top: 0;
+  left: 0;
+  display: flex;
+  max-width: 210px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 5px;
+  border: 1px solid var(--wc-border-strong);
+  border-radius: 11px;
+  color: var(--wc-text);
+  background: color-mix(in srgb, var(--wc-surface-raised) 96%, transparent);
+  box-shadow: 0 14px 30px -12px rgb(0 0 0 / 0.45);
+  pointer-events: none;
+  will-change: transform;
+  animation: wc-drag-ghost-in 120ms ease-out both;
+}
+
+.wc-drag-ghost img {
+  display: block;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  object-fit: cover;
+}
+
+.wc-drag-ghost[data-kind="prompt"] {
+  padding-left: 11px;
+}
+
+.wc-drag-ghost-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wc-drag-ghost-copy strong {
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wc-drag-ghost-copy span {
+  color: var(--wc-text-tertiary);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.wc-drag-ghost.is-leaving {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+@keyframes wc-drag-ghost-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .wc-asset-prompt-new {
@@ -5407,7 +5422,8 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
 /* 左侧加号浮层与右键菜单共用同一套卡片栅格：面板同样加宽，换成同一张
    渐变面，避免两个入口一个精致、一个还是窄条列表。 */
 .wc-create-rail-popover {
-  width: 300px;
+  width: min(300px, calc(100vw - 92px));
+  top: min(0px, calc(50svh - 260px));
   min-width: 0;
   gap: 10px;
   padding: 12px;
@@ -5426,6 +5442,7 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
    布局改成 inline-grid，并把底色清成 transparent。这里用同层级以上的
    选择器把卡片布局完整交还回来。 */
 .wc-create-rail-popover button.wc-node-picker-tile {
+  animation: none;
   display: flex;
   width: 100%;
   height: 52px;
@@ -6305,11 +6322,6 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
 }
 
 @media (max-width: 700px) {
-  body:has(.wc-director-stage),
-  body:has(.wc-director-loading) {
-    min-width: 0;
-  }
-
   .wc-director-header {
     height: 56px;
     padding: 0 8px 0 10px;
@@ -9475,8 +9487,41 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
   flex: 1 1 auto;
 }
 
-.wc-generation-model-control > svg:first-child {
-  color: var(--wc-accent);
+/* Keep the real model name visible, including when a configuration
+   supplies the settings. Unit price is already reported beside Generate. */
+.wc-generation-model-control > svg:first-child,
+.wc-generation-model-control .wc-cat-select-meta {
+  display: none;
+}
+
+.wc-generation-model-control .wc-cat-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wc-generation-model-control .wc-cat-select-trigger {
+  max-width: 100%;
+  height: 24px;
+  padding: 0;
+  gap: 4px;
+  color: var(--wc-text);
+  font-size: 11.5px;
+}
+
+.wc-generation-model-control:has(.wc-cat-select-trigger:enabled) {
+  cursor: pointer;
+}
+
+.wc-generation-model-control[data-linked] > span {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.wc-generation-model-control[data-linked] .wc-cat-select-trigger {
+  height: 20px;
+  opacity: 1;
+  cursor: default;
 }
 
 .wc-generation-parameter-control {
@@ -11940,59 +11985,7 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
   min-width: 0;
 }
 
-.wc-agent-model-menu .wc-agent-model-tabs > button {
-  display: flex;
-  width: 100%;
-  height: 30px;
-  padding: 0 8px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  color: var(--wc-text-secondary);
-  background: transparent;
-  font-size: 12px;
-  font-weight: 560;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    color 130ms ease,
-    background-color 130ms ease,
-    border-color 130ms ease;
-}
-
-.wc-agent-model-menu .wc-agent-model-tabs > button:hover {
-  color: var(--wc-text);
-  background: var(--wc-surface-strong);
-}
-
-.wc-agent-model-menu .wc-agent-model-tabs > button.is-active {
-  color: var(--wc-text);
-  background: var(--wc-surface-strong);
-  border-color: var(--wc-border-strong);
-  box-shadow: inset 2px 0 0 var(--wc-accent);
-  font-weight: 640;
-}
-
-.wc-agent-model-menu .wc-agent-model-tabs > button > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* 厂商 tab 的模型数量徽标。 */
-.wc-agent-model-menu .wc-agent-model-tabs > button > i {
-  flex: 0 0 auto;
-  padding: 1px 5px;
-  border-radius: 4px;
-  color: var(--wc-text-tertiary);
-  background: color-mix(in srgb, var(--wc-text) 8%, transparent);
-  font-size: 10px;
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
-}
 
 .wc-agent-thinking-select {
   min-width: 0;
@@ -14364,23 +14357,31 @@ body.is-canvas-connection-dragging .wc-node-config-shell {
 
 .wc-workspace-assets-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 9px;
   padding: 4px 10px 12px;
 }
 
+/* 与全局资产库同一套"画廊卡"语言：4:3 封面铺满（cover），信息压在封面下方，
+   卡片圆角裁切，不再出现封面下的分隔线 + 上下留白。 */
 .wc-workspace-asset-preview {
   position: relative;
-  height: 72px;
-  border-bottom: 1px solid color-mix(in srgb, var(--wc-border) 64%, transparent);
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
   background: color-mix(in srgb, var(--wc-canvas) 60%, var(--wc-surface-muted));
 }
 
 .wc-workspace-asset-preview img,
 .wc-workspace-asset-preview video {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center;
+}
+
+.wc-workspace-asset-preview video {
+  pointer-events: none;
 }
 
 .wc-workspace-asset-preview-placeholder {
@@ -16794,154 +16795,7 @@ body > .wc-cat-select-menu--floating .wc-cat-select-options > button.is-selected
   box-shadow: var(--wc-chrome-shadow);
 }
 
-/* ------------------------------------------------------------ 模型选择面板 */
-
-/* 面板是 portal 到 body 的：`--wc-chrome-*` 只定义在 .wc-workspace 上，到这里
-   已经是空值，`background: var(--wc-chrome-surface)` 会因「计算值无效」整条失效、
-   面板直接透明（画布和抽屉内容从面板里透出来）。所以每个 chrome 令牌都带一条
-   :root 级别的兜底（--wc-surface-raised / --wc-border-strong）。 */
-.wc-cat-select-menu.wc-agent-model-menu {
-  /* 面板内部统一用这条兜底发丝线：chrome 令牌取不到时退到正文色 9%。 */
-  --wc-panel-hairline: var(
-    --wc-chrome-hairline,
-    color-mix(in srgb, var(--wc-text) 9%, transparent)
-  );
-  border: 1px solid var(--wc-chrome-border, var(--wc-border-strong));
-  border-radius: 14px;
-  background: var(--wc-chrome-surface, var(--wc-surface-raised));
-  box-shadow:
-    0 1px 0 rgb(255 255 255 / 7%) inset,
-    0 28px 64px -28px rgb(0 0 0 / 55%),
-    0 10px 24px -14px rgb(0 0 0 / 34%);
-}
-
-.wc-cat-select-menu.wc-agent-model-menu .wc-agent-model-tabs {
-  width: 148px;
-  gap: 3px;
-  padding: 10px 8px;
-  background: color-mix(in srgb, var(--wc-surface-muted) 72%, transparent);
-}
-
-.wc-agent-model-menu .wc-agent-model-tabs > button {
-  height: 36px;
-  padding: 0 10px;
-  border-radius: 8px;
-  color: var(--wc-text-secondary);
-}
-
-.wc-agent-model-menu .wc-agent-model-tabs > button:hover {
-  color: var(--wc-text);
-  background: color-mix(in srgb, var(--wc-surface-raised) 52%, transparent);
-}
-
-/* 厂商栏选中态同一套语言：抬起一级的表面 + 一圈中性细环，不描白边、不用单边竖线。 */
-.wc-agent-model-menu .wc-agent-model-tabs > button.is-active {
-  color: var(--wc-text);
-  background: var(--wc-surface-raised);
-  border-color: transparent;
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--wc-text) 10%, transparent),
-    0 1px 0 var(--wc-panel-hairline) inset;
-}
-
-.wc-cat-select-menu.wc-agent-model-menu .wc-cat-select-options {
-  gap: 4px;
-  padding: 10px;
-}
-
-/* 选中态不用描边：1px 浅色边框在深色面板上像贴了一圈白胶带，一眼廉价。
-   改成「暖金薄雾 + 左侧 2px 金线 + 顶部内高光」——层次靠材质，不靠边框。 */
-.wc-agent-model-menu .wc-cat-select-options > button {
-  padding: 10px 12px;
-  border: 0;
-  border-radius: 10px;
-}
-
-/* 悬停用一层同色半透明覆盖：浅色主题里变深、深色主题里变浅，两边都和「选中 = 抬起」
-   形成一致的明度台阶，不会出现悬停比选中还重的倒挂。 */
-.wc-agent-model-menu .wc-cat-select-options > button:hover {
-  background: color-mix(in srgb, var(--wc-text) 4%, transparent);
-}
-
-.wc-agent-model-menu .wc-cat-select-options > button.is-selected,
-.wc-agent-model-menu .wc-cat-select-options > button.is-selected:hover {
-  /* 纯明度聚焦：抬一级的表面 + 一圈中性细环 + 极轻的外投影。不用彩色高亮——
-     香槟金在这种小面积深色卡片上会发黄发脏，中性灰阶反而更像成品质感。 */
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--wc-text) 6%, var(--wc-surface-strong)),
-    var(--wc-surface-strong)
-  );
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--wc-text) 11%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--wc-text) 16%, transparent),
-    0 10px 24px -16px rgb(0 0 0 / 55%);
-}
-
-/* 浅色主题不能照搬深色的灰底——一块中灰在浅色面板上像没上色的占位块。这里改成
-   接近白面的轻抬 + 一层向下投影，层级交给阴影而不是明度差。 */
-:root[data-theme="light"] .wc-agent-model-menu .wc-cat-select-options > button.is-selected,
-:root[data-theme="light"] .wc-agent-model-menu .wc-cat-select-options > button.is-selected:hover {
-  background: color-mix(in srgb, var(--wc-text) 3%, var(--wc-surface-raised));
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--wc-text) 9%, transparent),
-    0 12px 24px -18px color-mix(in srgb, var(--wc-text) 70%, transparent);
-}
-
-/* 价格不再是「白底小方块」：一个带描边的浅色 chip 会把行切成两截，还会在
-   深色下比模型名更抢眼。退成次级文字，用字号和颜色分出层级就够了。 */
-.wc-agent-model-menu .wc-cat-select-option-price {
-  padding: 0;
-  border: 0;
-  color: var(--wc-text-tertiary);
-  background: none;
-  font-size: 10.5px;
-  font-weight: 560;
-  letter-spacing: 0.01em;
-}
-
-.wc-agent-model-menu .wc-cat-select-options > button.is-selected .wc-cat-select-option-price {
-  color: var(--wc-text-secondary);
-}
-
-.wc-agent-model-menu .wc-cat-select-check {
-  color: var(--wc-text-secondary);
-}
-
-.wc-cat-select-menu-head {
-  display: flex;
-  min-width: 0;
-  grid-column: 1 / -1;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 0 2px 2px;
-  padding: 2px 6px 10px;
-  /* 这里不用 --wc-panel-hairline：分类选择器（CategorizedModelSelect）也用这一块，
-     它不在 .wc-agent-model-menu 里，拿不到那条兜底变量。 */
-  border-bottom: 1px solid
-    var(--wc-chrome-hairline, color-mix(in srgb, var(--wc-text) 9%, transparent));
-}
-
-.wc-cat-select-menu-head strong {
-  color: var(--wc-text);
-  font-size: 12.5px;
-  font-weight: 680;
-}
-
-.wc-cat-select-menu-head span {
-  color: var(--wc-text-tertiary);
-  font-size: 10px;
-  font-weight: 540;
-}
-
-.wc-cat-select-option-stack {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 3px;
-}
-
+/* Model rows and their selected state share the entry styles. */
 .wc-cat-select-option-title {
   display: flex;
   min-width: 0;
@@ -16960,53 +16814,11 @@ body > .wc-cat-select-menu--floating .wc-cat-select-options > button.is-selected
 
 /* ------------------------------------------------- 厂商商标（模型选择器） */
 
-/* 商标色 = 品牌色与正文色混合：浅色主题（深正文）自动压深，深色主题自动提亮，
-   同一份品牌色两边都能看清，不必为深浅主题各维护一套色值。 */
-.wc-vendor-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  inline-size: var(--wc-vendor-size, 16px);
-  block-size: var(--wc-vendor-size, 16px);
-  align-items: center;
-  justify-content: center;
-  color: color-mix(in srgb, var(--wc-vendor-brand, var(--wc-text-secondary)) 76%, var(--wc-text));
-}
-
-.wc-vendor-icon > svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-/* 自有 API / 其他没有商标，用同尺寸的线性图标兜底，视觉重量不至于突然塌下去。 */
-.wc-vendor-icon-fallback {
-  width: 88%;
-  height: 88%;
-}
-
-/* 选项行：22px 品牌方底 + 14px 字形，扫列表时像一排 app 图标，比首字母方块好认。 */
-.wc-vendor-icon--tile {
-  box-sizing: border-box;
-  inline-size: calc(var(--wc-vendor-size, 16px) + 8px);
-  block-size: calc(var(--wc-vendor-size, 16px) + 8px);
-  padding: 4px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--wc-vendor-brand) 13%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wc-vendor-brand) 20%, transparent);
-}
-
 /* 选项行改三列：商标 / 文案 / 选中勾。 */
-.wc-agent-model-menu .wc-cat-select-options > button {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-}
 
 /* 厂商栏：图标 + 名称 + 数量。名称吃掉中间余量并左对齐（按钮默认 text-align:
    center，不写死会变成「一行一个居中标题」），数量始终贴右。这里必须排除商标
    那个 span：它也满足 `> span`，一起加 flex-grow 会把图标撑成一列居中的散点。 */
-.wc-agent-model-menu .wc-agent-model-tabs > button > span:not(.wc-vendor-icon) {
-  flex: 1 1 auto;
-  text-align: start;
-}
 
 /* 触发器左侧的商标替掉原来的通用星标；抽屉的两行布局里它占满高度。 */
 .wc-agent-drawer--refined .wc-agent-model-select .wc-cat-select-vendor {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   acquireBoundedImageDetailed,
@@ -10,6 +10,8 @@ import { decideImageLoadOutcome } from "../lib/image-load-recovery";
 
 export type BoundedImageState = {
   asset: LoadedImageAsset | null;
+  /** The actual request that produced asset; may trail src during a level swap. */
+  loadedSrc: string | null;
   loading: boolean;
   error: boolean;
 };
@@ -20,18 +22,42 @@ export function useBoundedImage(
     priority?: ImageLoadPriority;
     credentials?: RequestCredentials;
     preferNative?: boolean;
+    /** Hold the last decoded level while another resolution of this exact image loads. */
+    continuityKey?: string;
   } = {},
 ): BoundedImageState {
   const priority = options.priority ?? "normal";
   const credentials = options.credentials;
   const preferNative = options.preferNative ?? false;
-  const [asset, setAsset] = useState<LoadedImageAsset | null>(null);
+  const [loaded, setLoaded] = useState<{
+    asset: LoadedImageAsset;
+    src: string;
+    key?: string;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
 
+  const continuityKey = options.continuityKey;
+  const retained = useRef<string | null>(null);
+  useEffect(() => {
+    return () => {
+      if (retained.current) releaseBoundedImage(retained.current);
+      retained.current = null;
+    };
+  }, [continuityKey]);
+
   useEffect(() => {
     if (!src) {
-      setAsset(null);
+      if (retained.current) releaseBoundedImage(retained.current);
+      retained.current = null;
+      setLoaded(null);
+      setLoading(false);
+      setError(false);
+      return;
+    }
+    // Hovering should reprioritize a pending decode, not release and
+    // re-request a frame we already have on screen.
+    if (continuityKey && retained.current === src) {
       setLoading(false);
       setError(false);
       return;
@@ -58,7 +84,13 @@ export function useBoundedImage(
           if (decision.action === "show") {
             setLoading(false);
             setError(false);
-            setAsset(decision.asset);
+            if (continuityKey) {
+              const previous = retained.current;
+              retained.current = src;
+              holding = false;
+              if (previous) releaseBoundedImage(previous);
+            }
+            setLoaded({ asset: decision.asset, src, key: continuityKey });
             return;
           }
           if (decision.action === "error") {
@@ -85,7 +117,7 @@ export function useBoundedImage(
         });
     };
 
-    setAsset(null);
+    if (!retained.current) setLoaded(null);
     setError(false);
     setLoading(true);
     load();
@@ -94,7 +126,13 @@ export function useBoundedImage(
       if (retryTimer !== null) clearTimeout(retryTimer);
       release();
     };
-  }, [src, priority, credentials, preferNative]);
+  }, [src, priority, credentials, preferNative, continuityKey]);
 
-  return { asset, loading, error };
+  // Never paint (or cache) the preceding image against a replacement node,
+  // even for the render before effect cleanup.
+  const visible =
+    src && loaded && (continuityKey ? loaded.key === continuityKey : loaded.src === src)
+      ? loaded
+      : null;
+  return { asset: visible?.asset ?? null, loadedSrc: visible?.src ?? null, loading, error };
 }

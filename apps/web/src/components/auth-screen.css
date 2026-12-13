@@ -1,10 +1,5 @@
-/* Immersive auth screen: the Interstellar procedural film fills the viewport,
-   the auth form floats on a soft gradient — no hard split, no card frame.
-   Tokens come from the entry-gate theme system, but the backdrop is always the
-   deep-space film, so the tokens are pinned to their dark values below — the
-   2026-09-06 light-theme flip would otherwise turn titles near-black on the
-   dark backdrop. */
-
+/* Only the controls over the film are always white. The form uses the same
+ * surfaces and action colors as the studio; no live blur over moving pixels. */
 .wc-auth-screen {
   position: fixed;
   inset: 0;
@@ -13,20 +8,17 @@
   overflow: hidden;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  /* 永远暗色的沉浸页：固定 entry token 的深色值，不随 data-theme 翻转。 */
-  --entry-text: #f2f4f1;
-  --entry-muted: #a6aca6;
-  --entry-faint: #6b716c;
-  --entry-border: rgb(232 238 232 / 11%);
-  --entry-border-strong: rgb(232 238 232 / 22%);
-  --entry-jade: #f2f2f2;
+  --entry-text: #fafaff;
+  --entry-muted: #e7e8ed;
+  --entry-border: rgb(242 245 255 / 18%);
+  --entry-border-strong: rgb(242 245 255 / 32%);
   /* Deep-space base doubles as the no-WebGL fallback backdrop. */
   background:
     radial-gradient(120% 90% at 78% 18%, #1b2027 0%, transparent 60%),
     radial-gradient(90% 80% at 12% 86%, #161b1a 0%, transparent 55%),
     linear-gradient(180deg, #050607 0%, #020304 100%);
   color: var(--entry-text, #f2f4f1);
-  animation: wc-auth-in 420ms ease both;
+  animation: wc-auth-in 220ms ease both;
 }
 
 @keyframes wc-auth-in {
@@ -46,27 +38,17 @@
   height: 100%;
   display: block;
   opacity: 0;
-  transition: opacity 900ms ease;
+  transition: opacity 420ms ease;
   /* 背景视频与 WebGL 画布共用该层：视频按封面裁切且绝不拦截指针事件。 */
   object-fit: cover;
   pointer-events: none;
 }
 
-.wc-auth-screen.is-film .wc-auth-film {
+.wc-auth-screen.is-film .wc-auth-film,
+.wc-auth-film.is-ready {
   opacity: 1;
 }
 
-/* 换段过渡：旧段先把画面交出去，新段再淡入，避免同一元素换 src 时的黑场。
-   旧段的 opacity 由 is-switching 拉到 0（新段还没 readyState>=2，因此
-   is-film 还没生效），新段 ready 后移除 is-switching 即按 900ms 淡入。 */
-.wc-auth-film.is-switching {
-  opacity: 0;
-  transition: opacity 260ms ease;
-}
-
-/* 代表帧海报层：视频 canplay 前的静态背景（当段抽帧的轻量 webp），
-   登录页首屏不为黑。与视频层同几何，DOM 在前故垫在视频底下，
-   自己先 900ms 渐显，视频就绪后再在其上淡入。 */
 .wc-auth-film-poster {
   position: absolute;
   inset: 0;
@@ -76,15 +58,16 @@
   display: block;
   object-fit: cover;
   pointer-events: none;
+}
+
+.wc-auth-film-poster.is-incoming {
   opacity: 0;
-  transition: opacity 900ms ease;
+}
+.wc-auth-film-poster.is-incoming.is-loaded {
+  animation: wc-auth-in 540ms cubic-bezier(0.28, 0, 0.2, 1) both;
 }
 
-.wc-auth-film-poster.is-loaded {
-  opacity: 1;
-}
-
-/* One soft veil, three blended gradients — readability without a split. */
+/* Protect the controls while retaining the full brightness of the scene. */
 .wc-auth-veil {
   position: absolute;
   inset: 0;
@@ -94,18 +77,17 @@
     linear-gradient(
       90deg,
       transparent 34%,
-      rgb(2 3 4 / 34%) 58%,
-      rgb(2 3 4 / 72%) 82%,
-      rgb(2 3 4 / 86%) 100%
+      rgb(7 9 25 / 15%) 58%,
+      rgb(7 9 25 / 44%) 82%,
+      rgb(7 9 25 / 52%) 100%
     ),
     linear-gradient(
       180deg,
-      rgb(2 3 4 / 30%) 0%,
+      rgb(2 3 8 / 52%) 0%,
       transparent 22%,
       transparent 78%,
-      rgb(2 3 4 / 42%) 100%
-    ),
-    radial-gradient(64% 72% at 14% 46%, rgb(2 3 4 / 22%) 0%, transparent 70%);
+      rgb(2 3 8 / 38%) 100%
+    );
 }
 
 /* --- Brand ----------------------------------------------------------------- */
@@ -144,26 +126,79 @@
 }
 
 .wc-auth-brand-copy strong {
-  font-size: 13.5px;
+  font-size: 16px;
   font-weight: 640;
   letter-spacing: 0.01em;
 }
 
 .wc-auth-brand-copy small {
-  font-size: 9.5px;
-  font-weight: 560;
-  letter-spacing: 0.14em;
-  color: var(--entry-faint, #6b716c);
-  text-transform: uppercase;
+  display: none;
+}
+.wc-auth-film-controls {
+  position: absolute;
+  bottom: clamp(20px, 4vh, 40px);
+  left: clamp(20px, 3.4vw, 44px);
+  z-index: 3;
+  display: flex;
+  gap: 8px;
+}
+.wc-auth-film-controls button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgb(11 13 26 / 58%);
+  border: 1px solid rgb(255 255 255 / 25%);
+  color: white;
+  cursor: pointer;
+  transition: background-color 160ms;
+}
+.wc-auth-film-controls button:hover {
+  background: rgb(11 13 26 / 88%);
+}
+.wc-auth-film-controls svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* --- Dismiss ---------------------------------------------------------------- */
 
-.wc-auth-dismiss {
+.wc-auth-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   position: absolute;
   z-index: 3;
   top: clamp(18px, 3vh, 30px);
   right: clamp(20px, 3.4vw, 44px);
+}
+.wc-auth-actions .wc-studio-palette-trigger,
+.wc-auth-theme {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--entry-border);
+  background-color: rgb(9 11 21 / 42%);
+  color: white;
+  cursor: pointer;
+  transition:
+    background-color 150ms,
+    transform 150ms;
+}
+.wc-auth-theme svg {
+  width: 16px;
+  height: 16px;
+}
+.wc-auth-actions .wc-studio-palette-trigger:hover,
+.wc-auth-actions .wc-studio-palette:has(:popover-open) .wc-studio-palette-trigger,
+.wc-auth-theme:hover {
+  background-color: rgb(9 11 21 / 80%);
+  color: white;
+}
+.wc-auth-dismiss {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -251,13 +286,23 @@
   z-index: 2;
   grid-column: 2;
   grid-row: 1;
-  width: min(400px, calc(100vw - 40px));
+  width: min(434px, calc(100vw - 40px));
   margin-right: clamp(28px, 7vw, 116px);
-  padding: 10px 0;
-  max-height: calc(100vh - 48px);
+  padding: 36px;
+  --entry-text: var(--wc-text);
+  --entry-muted: var(--wc-text-secondary);
+  --entry-faint: var(--wc-text-tertiary);
+  --entry-border: var(--wc-border);
+  --entry-border-strong: var(--wc-border-strong);
+  color: var(--entry-text);
+  background: color-mix(in srgb, var(--wc-background-surface) 96%, transparent);
+  border: 1px solid color-mix(in srgb, var(--wc-border) 92%, white);
+  border-radius: 22px;
+  box-shadow: 0 24px 70px -15px rgb(3 5 20 / 42%);
+  max-height: calc(100dvh - 48px);
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: rgb(242 244 241 / 16%) transparent;
+  scrollbar-color: var(--wc-border-strong) transparent;
 }
 
 .wc-auth-intro {
@@ -267,15 +312,8 @@
   margin-bottom: 22px;
 }
 
-.wc-auth-intro > span {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.26em;
-  color: var(--entry-jade, var(--wc-accent, #a8b89a));
-}
-
 .wc-auth-intro > strong {
-  font-size: 26px;
+  font-size: 27px;
   font-weight: 680;
   line-height: 1.22;
   letter-spacing: -0.01em;
@@ -283,20 +321,34 @@
 
 .wc-auth-intro > p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 1.55;
   color: var(--entry-muted, #a6aca6);
 }
 
 .wc-auth-tabs {
-  display: inline-flex;
-  width: max-content;
-  padding: 3px;
-  gap: 3px;
+  display: flex;
+  padding: 4px;
+  gap: 4px;
   margin-bottom: 18px;
-  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 13px;
+  position: relative;
+  background: var(--wc-surface-muted);
+}
+.wc-auth-tabs::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 4px auto 4px 4px;
+  width: calc(50% - 6px);
   border-radius: 10px;
-  background: rgb(13 15 15 / 64%);
+  background-color: var(--wc-surface-raised);
+  box-shadow:
+    0 1px 3px rgb(10 13 19 / 13%),
+    inset 0 0 0 1px var(--wc-border);
+}
+.wc-auth-tabs[data-mode="register"]::before {
+  transform: translateX(calc(100% + 4px));
 }
 
 /* 本地开发测试账号一行：只有 API 装配了 dev 测试通道（capabilities.devTestAccount）
@@ -307,10 +359,10 @@
   gap: 8px;
   margin-bottom: 14px;
   padding: 7px 10px;
-  border: 1px dashed rgb(255 255 255 / 14%);
+  border: 1px dashed var(--wc-border-strong);
   border-radius: 9px;
   color: var(--entry-muted, #a6aca6);
-  background: rgb(13 15 15 / 42%);
+  background: var(--wc-surface-muted);
   font-size: 11.5px;
 }
 
@@ -318,7 +370,7 @@
   flex: 0 0 auto;
   width: 13px;
   height: 13px;
-  color: #d8cfb8;
+  color: var(--wc-brand);
 }
 
 .wc-auth-dev-account > span {
@@ -335,10 +387,10 @@
   align-items: center;
   gap: 5px;
   padding: 5px 11px;
-  border: 1px solid rgb(255 255 255 / 16%);
+  border: 1px solid var(--wc-border-strong);
   border-radius: 7px;
-  color: #f2f4f1;
-  background: rgb(255 255 255 / 7%);
+  color: var(--wc-text);
+  background: var(--wc-surface);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -348,7 +400,7 @@
 }
 
 .wc-auth-dev-account > button:hover:not(:disabled) {
-  background: rgb(255 255 255 / 13%);
+  background: var(--wc-surface-strong);
 }
 .wc-auth-dev-account > button:disabled {
   cursor: default;
@@ -360,12 +412,14 @@
 }
 
 .wc-auth-tabs > button {
-  padding: 7px 22px;
+  position: relative;
+  flex: 1;
+  padding: 8px 20px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
   color: var(--entry-muted, #a6aca6);
   background: transparent;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   transition:
@@ -379,7 +433,7 @@
 
 .wc-auth-tabs > button[aria-selected="true"] {
   color: var(--entry-text, #f2f4f1);
-  background: rgb(255 255 255 / 10%);
+  background: transparent;
 }
 
 .wc-auth-form {
@@ -388,29 +442,27 @@
   gap: 13px;
 }
 
-.wc-auth-form > label {
+.wc-auth-form > label:not(.wc-auth-remember) {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.wc-auth-form > label > span {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+.wc-auth-form > label:not(.wc-auth-remember) > span {
+  font-size: 13px;
+  font-weight: 500;
   color: var(--entry-muted, #a6aca6);
 }
 
 .wc-auth-input-shell {
   display: flex;
-  height: 44px;
+  height: 46px;
   align-items: center;
   gap: 10px;
   padding: 0 13px;
-  border: 1px solid rgb(255 255 255 / 13%);
-  border-radius: 11px;
-  background: rgb(10 12 12 / 68%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+  border: 1px solid var(--wc-border);
+  border-radius: 12px;
+  background: var(--wc-surface-raised);
   transition:
     border-color 140ms ease,
     background 140ms ease,
@@ -418,11 +470,9 @@
 }
 
 .wc-auth-input-shell:focus-within {
-  border-color: rgb(255 255 255 / 30%);
-  background: rgb(10 12 12 / 80%);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 9%),
-    0 0 0 3px rgb(255 255 255 / 5%);
+  border-color: color-mix(in srgb, var(--wc-brand) 74%, var(--wc-border));
+  background: var(--wc-surface-raised);
+  box-shadow: 0 0 0 3px var(--wc-focus-ring);
 }
 
 .wc-auth-input-shell > svg {
@@ -459,7 +509,7 @@
 .wc-auth-input-shell > input:-webkit-autofill:focus {
   -webkit-text-fill-color: var(--entry-text, #f2f4f1);
   caret-color: var(--entry-text, #f2f4f1);
-  box-shadow: 0 0 0 1000px rgb(10 12 12 / 88%) inset;
+  box-shadow: 0 0 0 1000px var(--wc-surface-raised) inset;
   transition: background-color 9999s ease-out;
 }
 
@@ -485,7 +535,7 @@
 
 .wc-auth-password-toggle:hover {
   color: var(--entry-text, #f2f4f1);
-  background: rgb(255 255 255 / 8%);
+  background: var(--wc-surface-strong);
 }
 
 .wc-auth-verification {
@@ -495,7 +545,7 @@
   padding: 10px 12px;
   border: 1px solid rgb(168 184 154 / 26%);
   border-radius: 10px;
-  color: #c9d4bf;
+  color: var(--wc-success);
   background: rgb(168 184 154 / 8%);
   font-size: 12px;
   line-height: 1.5;
@@ -515,7 +565,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: -3px;
+  margin: 1px 0;
   cursor: pointer;
   user-select: none;
 }
@@ -534,11 +584,9 @@
   height: 18px;
   flex: 0 0 auto;
   place-items: center;
-  border: 1px solid rgb(255 255 255 / 24%);
+  border: 1px solid var(--wc-border-strong);
   border-radius: 6px;
-  background:
-    linear-gradient(180deg, rgb(255 255 255 / 7%), rgb(255 255 255 / 3%)), rgb(10 12 12 / 40%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
+  background: var(--wc-surface-muted);
   color: transparent;
   transition:
     border-color 160ms ease,
@@ -554,30 +602,24 @@
 }
 
 .wc-auth-remember:hover .wc-auth-remember-box {
-  border-color: rgb(255 255 255 / 42%);
-  background:
-    linear-gradient(180deg, rgb(255 255 255 / 10%), rgb(255 255 255 / 4%)), rgb(10 12 12 / 40%);
+  border-color: var(--wc-brand);
+  background: var(--wc-brand-soft);
 }
-
 .wc-auth-remember > input:checked + .wc-auth-remember-box {
-  border-color: rgb(244 246 242 / 90%);
-  background: linear-gradient(180deg, #ffffff 0%, #eef0ec 100%);
-  color: #191b19;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 90%),
-    0 2px 10px rgb(0 0 0 / 30%);
+  border-color: var(--wc-action);
+  background: var(--wc-action);
+  color: var(--wc-on-action);
 }
-
 .wc-auth-remember > input:focus-visible + .wc-auth-remember-box {
-  border-color: rgb(255 255 255 / 60%);
-  box-shadow: 0 0 0 3px rgb(255 255 255 / 12%);
+  border-color: var(--wc-brand);
+  box-shadow: 0 0 0 3px var(--wc-focus-ring);
 }
 
 .wc-auth-remember-text {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   letter-spacing: 0.015em;
   color: var(--entry-muted, #a6aca6);
   transition: color 140ms ease;
@@ -605,7 +647,7 @@
   padding: 10px 12px;
   border: 1px solid rgb(224 106 88 / 30%);
   border-radius: 10px;
-  color: #eebdb2;
+  color: var(--wc-danger);
   background: rgb(224 106 88 / 9%);
   font-size: 12px;
   line-height: 1.5;
@@ -625,16 +667,13 @@
   justify-content: center;
   gap: 8px;
   margin-top: 4px;
-  border: 1px solid rgb(242 244 238 / 42%);
-  border-radius: 11px;
-  color: #111312;
-  background: #f2f4f0;
-  font-size: 13.5px;
-  font-weight: 670;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  color: var(--wc-on-action);
+  background: var(--wc-action);
+  font-size: 14px;
+  font-weight: 600;
   cursor: pointer;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 80%),
-    0 10px 28px rgb(0 0 0 / 34%);
   transition:
     opacity 120ms ease,
     transform 90ms ease,
@@ -642,8 +681,7 @@
 }
 
 .wc-auth-submit:hover:not(:disabled) {
-  opacity: 0.9;
-  background: #ffffff;
+  background: var(--wc-action-hover);
 }
 .wc-auth-submit:active:not(:disabled) {
   transform: scale(0.985);
@@ -660,14 +698,16 @@
 /* 游客访问：与登录按钮同权重的描边变体（mandatory 首屏）。 */
 .wc-auth-submit.wc-auth-submit--guest {
   width: 100%;
-  color: #f2f4f0;
-  background: rgb(242 244 238 / 6%);
-  border-color: rgb(242 244 238 / 26%);
+  margin-top: 12px;
+  font-weight: 500;
+  color: var(--wc-text);
+  background: transparent;
+  border-color: var(--wc-border-strong);
   box-shadow: none;
 }
 .wc-auth-submit.wc-auth-submit--guest:hover:not(:disabled) {
   opacity: 1;
-  background: rgb(242 244 238 / 12%);
+  background: var(--wc-surface-strong);
 }
 
 /* Password-reset / external links: quiet text buttons, no underline clutter. */
@@ -753,14 +793,32 @@
     grid-column: 1;
     grid-row: 1;
     width: min(430px, calc(100vw - 36px));
-    margin: 0 auto;
-    align-self: end;
-    margin-bottom: clamp(20px, 5vh, 48px);
-    padding-top: 0;
+    margin: 50px auto 0;
+    align-self: center;
+    max-height: calc(100dvh - 108px);
+    padding: clamp(20px, 5vw, 30px);
+  }
+  .wc-auth-film-controls {
+    top: auto;
+    bottom: 10px;
+    left: 20px;
+  }
+  .wc-auth-panel {
+    margin: 14px auto 0;
+    max-height: calc(100dvh - 132px);
   }
 
   .wc-auth-scene {
     display: none;
+  }
+}
+@media (min-width: 861px) and (max-height: 760px) {
+  .wc-auth-panel {
+    padding: 24px 30px;
+  }
+  .wc-auth-screen .wc-auth-panel {
+    max-height: calc(100dvh - 102px);
+    margin-top: 48px;
   }
 }
 
@@ -784,10 +842,10 @@
 }
 
 .wc-auth-start-login:hover {
-  color: #f2f4f0;
+  color: var(--wc-text);
 }
 
-/* Reduced motion: skip the entrance and scene animations, keep the film. */
+/* Reduced motion: show only the original still. */
 @media (prefers-reduced-motion: reduce) {
   .wc-auth-screen,
   .wc-auth-scene-label {
@@ -804,10 +862,48 @@
 
 /* While the immersive auth screen is up, freeze every decorative animation on
    the covered page so the GPU only serves the film layer. */
-body:has(.wc-auth-screen) .wc-app .wc-entry-hero-stars,
-body:has(.wc-auth-screen) .wc-app .wc-entry-hero-glow,
-body:has(.wc-auth-screen) .wc-app .wc-entry-hero-media,
-body:has(.wc-auth-screen) .wc-app canvas,
-body:has(.wc-auth-screen) .wc-app .wc-workspace {
+body.wc-auth-open .wc-app .wc-entry-hero-stars,
+body.wc-auth-open .wc-app .wc-entry-hero-glow,
+body.wc-auth-open .wc-app .wc-entry-hero-media,
+body.wc-auth-open .wc-app canvas,
+body.wc-auth-open .wc-app .wc-workspace {
   animation-play-state: paused !important;
+}
+
+@media (max-width: 420px) {
+  .wc-auth-brand,
+  .wc-auth-actions {
+    gap: 6px;
+  }
+  .wc-auth-dismiss span {
+    display: none;
+  }
+  .wc-auth-dismiss {
+    padding: 9px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wc-auth-tabs::before {
+    transition: transform 210ms var(--wc-transition-ease);
+  }
+  .wc-auth-submit > svg:not(.is-spinning) {
+    transition: transform 190ms var(--wc-transition-ease);
+  }
+  .wc-auth-submit:hover:not(:disabled) > svg:not(.is-spinning) {
+    transform: translateX(2px);
+  }
+  .wc-auth-actions button:active,
+  .wc-auth-film-controls button:active {
+    transform: scale(0.95);
+  }
+  .wc-auth-panel {
+    animation: wc-auth-panel-in 280ms var(--wc-transition-ease);
+  }
+}
+@keyframes wc-auth-panel-in {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
 }

@@ -1,7 +1,11 @@
 import { KeyRound, Sparkles } from "lucide-react";
 import type { CSSProperties } from "react";
 
-import { MODEL_VENDOR_GLYPHS } from "../lib/model-vendor-glyphs";
+import {
+  MODEL_VENDOR_GLYPHS,
+  type ModelVendorGlyph,
+  type ModelVendorGlyphKey,
+} from "../lib/model-vendor-glyphs";
 import { modelVendorByKey, type ModelVendor, type ModelVendorKey } from "../lib/model-vendor";
 
 type ModelVendorIconProps = {
@@ -15,8 +19,10 @@ type ModelVendorIconProps = {
 };
 
 /**
- * 厂商商标：真商标路径（见 lib/model-vendor-glyphs.ts），不是首字母方块——
- * 模型广场里 16px 的字母块辨识度太差，认图标比读字快得多。
+ * 厂商商标：官方 mark 的矢量路径（见 lib/model-vendor-glyphs.ts）。
+ *
+ * 这里只放厂商的官方图标，不放「GPT / GM」这类字母章——字母章认不出是谁家，
+ * 官方 mark 靠形状就能一眼分辨。
  *
  * 颜色只写在图标自己身上：`--wc-vendor-brand` 提供主色，再和当前正文色混一道，
  * 深色主题自动提亮、浅色主题自动压深，所以同一份品牌色两边都能看清，不用为
@@ -29,8 +35,7 @@ export function ModelVendorIcon({
   className = "",
 }: ModelVendorIconProps) {
   const meta = modelVendorByKey(vendor);
-  const paths = MODEL_VENDOR_GLYPHS[vendor as keyof typeof MODEL_VENDOR_GLYPHS] as
-    readonly string[] | undefined;
+  const glyph = MODEL_VENDOR_GLYPHS[vendor as ModelVendorGlyphKey] as ModelVendorGlyph | undefined;
   return (
     <span
       className={`wc-vendor-icon${tile ? " wc-vendor-icon--tile" : ""}${className ? ` ${className}` : ""}`}
@@ -43,10 +48,16 @@ export function ModelVendorIcon({
       }
       aria-hidden="true"
     >
-      {paths ? (
-        <svg viewBox="0 0 24 24" focusable="false" role="presentation">
-          {paths.map((path, index) => (
-            <path key={index} d={path} fill="currentColor" />
+      {glyph ? (
+        <svg viewBox={glyph.viewBox} focusable="false" role="presentation">
+          {glyph.paths.map((path, index) => (
+            <path
+              key={index}
+              d={path}
+              fill="currentColor"
+              fillRule={glyph.rule ?? "nonzero"}
+              clipRule={glyph.rule ?? "nonzero"}
+            />
           ))}
         </svg>
       ) : (

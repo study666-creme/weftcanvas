@@ -1,6 +1,16 @@
 import type { CanvasNodeData } from "@weftcanvas/contracts";
 import { nodeLabel } from "../lib/node-registry";
-import { AtSign, Check, Image as ImageIcon, Music2, Plus, Video, X } from "lucide-react";
+import {
+  AtSign,
+  Check,
+  Image as ImageIcon,
+  Maximize2,
+  Minimize2,
+  Music2,
+  Plus,
+  Video,
+  X,
+} from "lucide-react";
 import {
   memo,
   useCallback,
@@ -96,6 +106,43 @@ export const NodePromptComposer = memo(function NodePromptComposer({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [mention, setMention] = useState<ActiveMention | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  /**
+   * 展开编辑：节点旁的输入框太小，长提示词（尤其视频分镜）没法整体看。展开只是
+   * 把这同一个编辑器换成居中的大面板——数据节点不换、光标和 @ 引用还是原来那一个，
+   * 收起后直接回到节点旁的位置。见 styles-workbench.css 的 --expanded 规则。
+   */
+  const focusEditor = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const current = useCanvasStore.getState().nodes.find((node) => node.id === nodeId);
+    const length = current?.data.body.length ?? 0;
+    const selection = {
+      start: Math.min(lastSelectionRef.current.start, length),
+      end: Math.min(lastSelectionRef.current.end, length),
+    };
+    lastSelectionRef.current = selection;
+    editor.focus({ preventScroll: true });
+    restorePromptSelection(editor, selection);
+  }, [nodeId]);
+  const setExpandedMode = useCallback(
+    (next: boolean) => {
+      setExpanded(next);
+      window.requestAnimationFrame(focusEditor);
+    },
+    [focusEditor],
+  );
+  useEffect(() => {
+    if (!expanded) return;
+    // 引用选择器/输入法先接住 Esc 的情况（已 preventDefault）不该同时收起面板。
+    const handleEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      setExpandedMode(false);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [expanded, setExpandedMode]);
   /**
    * 输入框摆到节点上方时，节点功能栏让到下面去——用户：「输入框在上面的时候，
    * 节点上方的功能栏会被挡住，此时应该功能栏到下面去」。方位由覆层布局算出来，
@@ -690,227 +737,256 @@ export const NodePromptComposer = memo(function NodePromptComposer({
   };
 
   return createPortal(
-    <div
-      ref={shellRef}
-      className={`wc-node-prompt-shell ${data.kind === "text" ? "" : "wc-node-prompt-shell--generation"} ${dragging ? "is-node-dragging" : ""}`}
-      data-node-prompt-composer
-      role="region"
-      aria-label={`${nodeLabel(data.kind)}编辑器`}
-      onPointerDown={(event) => event.stopPropagation()}
-    >
-      <div className="wc-node-prompt-composer nodrag nowheel nopan">
-        {candidates.length ? (
-          <div className="wc-node-reference-chips" aria-label="已连接素材">
-            <div className="wc-node-reference-chips-header">
-              <span>已连接素材</span>
-              <small>
-                {selectedCandidates.length}/{candidates.length} 已引用
-              </small>
-            </div>
-            <div className="wc-node-reference-chips-track">
-              {candidates.map((candidate) => {
-                const selected = data.generation.referenceNodeIds.includes(candidate.node.id);
-                const mentionLabel =
-                  selectedMentions.get(candidate.node.id) ?? candidate.sourceLabel;
-                return (
-                  <div
-                    key={candidate.node.id}
-                    className={`wc-node-reference-chip ${selected ? "is-selected" : ""}`}
-                  >
-                    <button
-                      type="button"
-                      className="wc-node-reference-choice"
-                      aria-pressed={selected}
-                      aria-label={
-                        selected ? `已引用素材 ${candidate.label}` : `引用素材 ${candidate.label}`
-                      }
-                      title={`${selected ? `@${mentionLabel}` : "单击引用"} · ${candidate.label}`}
-                      onClick={() => chooseReference(candidate)}
-                    >
-                      <ReferenceThumbnail node={candidate.node} />
-                      <span>
-                        <b>{selected ? `@${mentionLabel}` : candidate.sourceLabel}</b>
-                        <small>{candidate.label}</small>
-                      </span>
-                      {selected ? (
-                        <Check className="wc-node-reference-selected" aria-hidden="true" />
-                      ) : null}
-                    </button>
-                    <button
-                      type="button"
-                      className="wc-node-reference-remove"
-                      aria-label={`取消素材链接 ${candidate.label}`}
-                      title={`取消素材链接 ${candidate.label}`}
-                      onKeyDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        disconnectReference(candidate.node.id);
-                      }}
-                    >
-                      <X aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
-
-        <div className="wc-node-prompt-row">
-          <div
-            ref={editorRef}
-            className="wc-node-prompt-editor"
-            data-prompt-editor
-            data-placeholder={promptPlaceholder}
-            contentEditable
-            suppressContentEditableWarning
-            role="textbox"
-            aria-label={`${nodeLabel(data.kind)}提示词`}
-            aria-multiline="true"
-            aria-placeholder={promptPlaceholder}
-            spellCheck
-            onFocus={() => {
-              beginTransaction();
-              syncMentionFromCaret(false);
-            }}
-            onBlur={() => {
-              if (composingRef.current) {
-                composingRef.current = false;
-                handleInput();
-              }
-              commitTransaction();
-            }}
-            onInput={handleInput}
-            onCompositionStart={() => {
-              composingRef.current = true;
-            }}
-            onCompositionEnd={() => {
-              window.queueMicrotask(() => {
-                if (!composingRef.current) return;
-                composingRef.current = false;
-                handleInput();
-              });
-            }}
-            onClick={() => syncMentionFromCaret(true)}
-            onSelect={() => syncMentionFromCaret(false)}
-            onKeyUp={() => syncMentionFromCaret(true)}
-            onKeyDown={handleKeyDown}
-            onPaste={handlePaste}
-            onDrop={(event) => event.preventDefault()}
-            aria-activedescendant={
-              pickerOpen && filteredCandidates[activeIndex]
-                ? referenceOptionId(filteredCandidates[activeIndex].node.id)
-                : undefined
-            }
-          >
-            {renderPromptEditorContent(
-              data.body,
-              promptReferenceRanges,
-              nodeById,
-              candidateById,
-              removeReference,
-            )}
-          </div>
-        </div>
-
-        {data.kind === "text" ? (
-          <div className="wc-generation-compact-bar wc-node-text-reference-bar">
-            <div className="wc-generation-leading-control">
-              <button
-                type="button"
-                className={`wc-node-reference-trigger ${pickerOpen ? "is-active" : ""}`}
-                aria-label="引用画布素材"
-                title="引用画布素材"
-                aria-expanded={pickerOpen}
-                onClick={openReferencePicker}
-              >
-                <AtSign aria-hidden="true" />
-              </button>
-            </div>
-            <TextPromptAssistant nodeId={nodeId} data={data} />
-          </div>
-        ) : null}
-
-        {pickerOpen ? (
-          <div className="wc-node-reference-picker" role="listbox" aria-label="选择参考素材">
-            <div className="wc-node-reference-picker-header">
-              <strong>{mention?.query ? `匹配“${mention.query}”` : "选择已连接素材"}</strong>
-              <span>
-                {filteredCandidates.length}/{candidates.length}
-              </span>
-            </div>
-            {filteredCandidates.length ? (
-              <div className="wc-node-reference-options">
-                {filteredCandidates.map((candidate, index) => {
+    <>
+      {expanded ? (
+        <div
+          className="wc-node-prompt-backdrop"
+          data-prompt-backdrop
+          aria-hidden="true"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setExpanded(false);
+          }}
+        />
+      ) : null}
+      <div
+        ref={shellRef}
+        className={`wc-node-prompt-shell ${data.kind === "text" ? "" : "wc-node-prompt-shell--generation"} ${expanded ? "wc-node-prompt-shell--expanded" : ""} ${dragging ? "is-node-dragging" : ""}`}
+        data-node-prompt-composer
+        data-prompt-expanded={expanded ? "true" : undefined}
+        role="region"
+        aria-label={`${nodeLabel(data.kind)}编辑器`}
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        <div className="wc-node-prompt-composer nodrag nowheel nopan">
+          {candidates.length ? (
+            <div className="wc-node-reference-chips" aria-label="已连接素材">
+              <div className="wc-node-reference-chips-header">
+                <span>已连接素材</span>
+                <small>
+                  {selectedCandidates.length}/{candidates.length} 已引用
+                </small>
+              </div>
+              <div className="wc-node-reference-chips-track">
+                {candidates.map((candidate) => {
                   const selected = data.generation.referenceNodeIds.includes(candidate.node.id);
-                  const selectedOfKind = selectedCandidates.filter(
-                    (item) => item.node.data.kind === candidate.node.data.kind,
-                  ).length;
                   const mentionLabel =
-                    selectedMentions.get(candidate.node.id) ??
-                    `${referenceKindLabel(candidate.node.data.kind)}${selectedOfKind + 1}`;
+                    selectedMentions.get(candidate.node.id) ?? candidate.sourceLabel;
                   return (
-                    <button
-                      id={referenceOptionId(candidate.node.id)}
-                      ref={(element) => {
-                        if (element) optionRefs.current.set(candidate.node.id, element);
-                        else optionRefs.current.delete(candidate.node.id);
-                      }}
+                    <div
                       key={candidate.node.id}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      aria-label={`引用参考素材 ${candidate.label}`}
-                      className={index === activeIndex ? "is-active" : undefined}
-                      disabled={
-                        !selected && data.generation.referenceNodeIds.length >= MAX_REFERENCE_NODES
-                      }
-                      title={`@${mentionLabel} · ${candidate.label}`}
-                      onPointerDown={(event) => event.preventDefault()}
-                      onMouseEnter={() => setActiveIndex(index)}
-                      onClick={() => chooseReference(candidate)}
+                      className={`wc-node-reference-chip ${selected ? "is-selected" : ""}`}
                     >
-                      <ReferenceThumbnail node={candidate.node} />
-                      <span>
-                        <b>@{mentionLabel}</b>
-                        <small>{candidate.label}</small>
-                      </span>
-                      {selected ? <Check aria-hidden="true" /> : <Plus aria-hidden="true" />}
-                    </button>
+                      <button
+                        type="button"
+                        className="wc-node-reference-choice"
+                        aria-pressed={selected}
+                        aria-label={
+                          selected ? `已引用素材 ${candidate.label}` : `引用素材 ${candidate.label}`
+                        }
+                        title={`${selected ? `@${mentionLabel}` : "单击引用"} · ${candidate.label}`}
+                        onClick={() => chooseReference(candidate)}
+                      >
+                        <ReferenceThumbnail node={candidate.node} />
+                        <span>
+                          <b>{selected ? `@${mentionLabel}` : candidate.sourceLabel}</b>
+                          <small>{candidate.label}</small>
+                        </span>
+                        {selected ? (
+                          <Check className="wc-node-reference-selected" aria-hidden="true" />
+                        ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        className="wc-node-reference-remove"
+                        aria-label={`取消素材链接 ${candidate.label}`}
+                        title={`取消素材链接 ${candidate.label}`}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          disconnectReference(candidate.node.id);
+                        }}
+                      >
+                        <X aria-hidden="true" />
+                      </button>
+                    </div>
                   );
                 })}
               </div>
-            ) : (
-              <div className="wc-node-reference-empty">
-                <ImageIcon aria-hidden="true" />
-                <span>{candidates.length ? "没有匹配的参考素材" : "请先连接含媒体的上游节点"}</span>
-              </div>
-            )}
+            </div>
+          ) : null}
+
+          <div className="wc-node-prompt-row">
+            <button
+              type="button"
+              className="wc-node-prompt-expand"
+              aria-expanded={expanded}
+              aria-label={expanded ? "收起提示词编辑" : "展开提示词编辑"}
+              title={expanded ? "收起提示词编辑（Esc）" : "展开提示词编辑"}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => setExpandedMode(!expanded)}
+            >
+              {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+            </button>
+            <div
+              ref={editorRef}
+              className="wc-node-prompt-editor"
+              data-prompt-editor
+              data-placeholder={promptPlaceholder}
+              contentEditable
+              suppressContentEditableWarning
+              role="textbox"
+              aria-label={`${nodeLabel(data.kind)}提示词`}
+              aria-multiline="true"
+              aria-placeholder={promptPlaceholder}
+              spellCheck
+              onFocus={() => {
+                beginTransaction();
+                syncMentionFromCaret(false);
+              }}
+              onBlur={() => {
+                if (composingRef.current) {
+                  composingRef.current = false;
+                  handleInput();
+                }
+                commitTransaction();
+              }}
+              onInput={handleInput}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                window.queueMicrotask(() => {
+                  if (!composingRef.current) return;
+                  composingRef.current = false;
+                  handleInput();
+                });
+              }}
+              onClick={() => syncMentionFromCaret(true)}
+              onSelect={() => syncMentionFromCaret(false)}
+              onKeyUp={() => syncMentionFromCaret(true)}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              onDrop={(event) => event.preventDefault()}
+              aria-activedescendant={
+                pickerOpen && filteredCandidates[activeIndex]
+                  ? referenceOptionId(filteredCandidates[activeIndex].node.id)
+                  : undefined
+              }
+            >
+              {renderPromptEditorContent(
+                data.body,
+                promptReferenceRanges,
+                nodeById,
+                candidateById,
+                removeReference,
+              )}
+            </div>
           </div>
-        ) : null}
-        {data.kind !== "text" ? (
-          <NodeGenerationPanel
-            nodeId={nodeId}
-            data={data}
-            presentation="embedded"
-            submitButtonRef={submitButtonRef}
-            leadingControl={
-              <button
-                type="button"
-                className={`wc-node-reference-trigger ${pickerOpen ? "is-active" : ""}`}
-                aria-label="引用画布素材"
-                title="引用画布素材"
-                aria-expanded={pickerOpen}
-                onClick={openReferencePicker}
-              >
-                <AtSign aria-hidden="true" />
-              </button>
-            }
-            onClose={() => undefined}
-          />
-        ) : null}
+
+          {data.kind === "text" ? (
+            <div className="wc-generation-compact-bar wc-node-text-reference-bar">
+              <div className="wc-generation-leading-control">
+                <button
+                  type="button"
+                  className={`wc-node-reference-trigger ${pickerOpen ? "is-active" : ""}`}
+                  aria-label="引用画布素材"
+                  title="引用画布素材"
+                  aria-expanded={pickerOpen}
+                  onClick={openReferencePicker}
+                >
+                  <AtSign aria-hidden="true" />
+                </button>
+              </div>
+              <TextPromptAssistant nodeId={nodeId} data={data} />
+            </div>
+          ) : null}
+
+          {pickerOpen ? (
+            <div className="wc-node-reference-picker" role="listbox" aria-label="选择参考素材">
+              <div className="wc-node-reference-picker-header">
+                <strong>{mention?.query ? `匹配“${mention.query}”` : "选择已连接素材"}</strong>
+                <span>
+                  {filteredCandidates.length}/{candidates.length}
+                </span>
+              </div>
+              {filteredCandidates.length ? (
+                <div className="wc-node-reference-options">
+                  {filteredCandidates.map((candidate, index) => {
+                    const selected = data.generation.referenceNodeIds.includes(candidate.node.id);
+                    const selectedOfKind = selectedCandidates.filter(
+                      (item) => item.node.data.kind === candidate.node.data.kind,
+                    ).length;
+                    const mentionLabel =
+                      selectedMentions.get(candidate.node.id) ??
+                      `${referenceKindLabel(candidate.node.data.kind)}${selectedOfKind + 1}`;
+                    return (
+                      <button
+                        id={referenceOptionId(candidate.node.id)}
+                        ref={(element) => {
+                          if (element) optionRefs.current.set(candidate.node.id, element);
+                          else optionRefs.current.delete(candidate.node.id);
+                        }}
+                        key={candidate.node.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        aria-label={`引用参考素材 ${candidate.label}`}
+                        className={index === activeIndex ? "is-active" : undefined}
+                        disabled={
+                          !selected &&
+                          data.generation.referenceNodeIds.length >= MAX_REFERENCE_NODES
+                        }
+                        title={`@${mentionLabel} · ${candidate.label}`}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onMouseEnter={() => setActiveIndex(index)}
+                        onClick={() => chooseReference(candidate)}
+                      >
+                        <ReferenceThumbnail node={candidate.node} />
+                        <span>
+                          <b>@{mentionLabel}</b>
+                          <small>{candidate.label}</small>
+                        </span>
+                        {selected ? <Check aria-hidden="true" /> : <Plus aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="wc-node-reference-empty">
+                  <ImageIcon aria-hidden="true" />
+                  <span>
+                    {candidates.length ? "没有匹配的参考素材" : "请先连接含媒体的上游节点"}
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : null}
+          {data.kind !== "text" ? (
+            <NodeGenerationPanel
+              nodeId={nodeId}
+              data={data}
+              presentation="embedded"
+              submitButtonRef={submitButtonRef}
+              leadingControl={
+                <button
+                  type="button"
+                  className={`wc-node-reference-trigger ${pickerOpen ? "is-active" : ""}`}
+                  aria-label="引用画布素材"
+                  title="引用画布素材"
+                  aria-expanded={pickerOpen}
+                  onClick={openReferencePicker}
+                >
+                  <AtSign aria-hidden="true" />
+                </button>
+              }
+              onClose={() => undefined}
+            />
+          ) : null}
+        </div>
       </div>
-    </div>,
+    </>,
     document.body,
   );
 });

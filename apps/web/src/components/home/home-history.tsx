@@ -1,5 +1,13 @@
 import { memo, useMemo, useState } from "react";
-import { History, Image as ImageIcon, Music2, Search, Sparkles, Video } from "lucide-react";
+import {
+  Image as ImageIcon,
+  LoaderCircle,
+  Music2,
+  Search,
+  Sparkles,
+  Trash2,
+  Video,
+} from "lucide-react";
 
 import {
   filterWorks,
@@ -8,7 +16,9 @@ import {
   type HomeWork,
   type WorkFilter,
 } from "../../lib/home-data";
+import { isHomeWorkDeletable } from "../../lib/work-deletion";
 import { HomeMediaThumb } from "./home-media-thumb";
+import { LibraryArt } from "./library-art";
 
 export const WORK_FILTERS: { value: WorkFilter; label: string; icon?: typeof ImageIcon }[] = [
   { value: "all", label: "全部" },
@@ -26,32 +36,56 @@ function originLabel(work: HomeWork) {
 export const WorkCard = memo(function WorkCard({
   work,
   onOpen,
+  onDelete,
+  deleting = false,
 }: {
   work: HomeWork;
   onOpen: (work: HomeWork) => void;
+  /** 省略时不提供删除入口（首页「最近作品」横条只负责预览）。 */
+  onDelete?: (work: HomeWork) => void;
+  deleting?: boolean;
 }) {
   const title = work.prompt || work.media.name;
   return (
-    <button
-      type="button"
-      className={`wc-home-work is-${work.kind}`}
-      onClick={() => onOpen(work)}
-      aria-label={`预览作品：${title}`}
-    >
-      <span className="wc-home-work-media">
-        <HomeMediaThumb media={work.media} kind={work.kind} alt={title} />
-      </span>
-      <span className="wc-home-work-caption">
-        <span className="wc-home-work-title" title={title}>
-          {title}
+    <div className="wc-home-work-shell">
+      <button
+        type="button"
+        className={`wc-home-work is-${work.kind}`}
+        onClick={() => onOpen(work)}
+        aria-label={`预览作品：${title}`}
+      >
+        <span className="wc-home-work-media">
+          <HomeMediaThumb media={work.media} kind={work.kind} alt={title} retryInPreview />
         </span>
-        <span className="wc-home-work-meta">
-          <span className="wc-home-work-origin">{originLabel(work)}</span>
-          <span aria-hidden="true">·</span>
-          <span>{formatRelativeTime(work.createdAt)}</span>
+        <span className="wc-home-work-caption">
+          <span className="wc-home-work-title" title={title}>
+            {title}
+          </span>
+          <span className="wc-home-work-meta">
+            <span className="wc-home-work-origin">{originLabel(work)}</span>
+            <span aria-hidden="true">·</span>
+            <span>{formatRelativeTime(work.createdAt)}</span>
+          </span>
         </span>
-      </span>
-    </button>
+      </button>
+      {onDelete && isHomeWorkDeletable(work) ? (
+        <button
+          type="button"
+          className="wc-home-work-delete"
+          aria-label={`删除作品：${title}`}
+          title="删除这件作品并释放占用"
+          aria-busy={deleting || undefined}
+          disabled={deleting}
+          onClick={() => onDelete(work)}
+        >
+          {deleting ? (
+            <LoaderCircle className="is-spinning" aria-hidden="true" />
+          ) : (
+            <Trash2 aria-hidden="true" />
+          )}
+        </button>
+      ) : null}
+    </div>
   );
 });
 
@@ -110,11 +144,15 @@ export function HomeHistorySection({
   works,
   loading,
   onOpenWork,
+  onDeleteWork,
+  deletingKey,
   onStartCreating,
 }: {
   works: HomeWork[];
   loading: boolean;
   onOpenWork: (work: HomeWork, list: HomeWork[]) => void;
+  onDeleteWork?: (work: HomeWork) => void;
+  deletingKey?: string | null;
   onStartCreating: () => void;
 }) {
   const [filter, setFilter] = useState<WorkFilter>("all");
@@ -158,7 +196,13 @@ export function HomeHistorySection({
             </h2>
             <div className="wc-home-works">
               {group.works.map((work) => (
-                <WorkCard key={work.key} work={work} onOpen={(item) => onOpenWork(item, visible)} />
+                <WorkCard
+                  key={work.key}
+                  work={work}
+                  onOpen={(item) => onOpenWork(item, visible)}
+                  onDelete={onDeleteWork}
+                  deleting={deletingKey === work.key}
+                />
               ))}
             </div>
           </section>
@@ -185,9 +229,9 @@ export function HomeHistorySection({
         </div>
       ) : (
         <div className="wc-home-empty">
-          <History aria-hidden="true" />
+          <LibraryArt kind="history" />
           <strong>还没有生成过作品</strong>
-          <p>在首页输入一句描述，或在画布节点里生成，完成的作品会自动出现在这里。</p>
+          <p>在首页写下一个想法，生成的图片、视频和声音会保存在这里。</p>
           <button type="button" className="wc-home-button is-primary" onClick={onStartCreating}>
             <Sparkles aria-hidden="true" />
             <span>开始创作</span>

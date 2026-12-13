@@ -22,9 +22,11 @@ let canvasPrefetched = false;
 export function prefetchCanvas() {
   if (canvasPrefetched) return;
   canvasPrefetched = true;
-  void import("../../state/project-library-store").catch(() => {
-    canvasPrefetched = false;
-  });
+  void Promise.all([import("../../state/project-library-store"), import("../canvas-route")]).catch(
+    () => {
+      canvasPrefetched = false;
+    },
+  );
 }
 
 export async function openProject(projectId: string, onEnter: () => void) {
@@ -127,7 +129,7 @@ export async function importProjectFile(file: File) {
         toast(result.error, "error");
         return false;
       }
-      store.getState().importProject(result.project);
+      if (!store.getState().importProject(result.project)) return false;
       toast(`已恢复「${result.manifest.summary.name}」`, result.complete ? "success" : "info");
       return true;
     }
@@ -144,8 +146,7 @@ export async function importProjectFile(file: File) {
       );
       return false;
     }
-    store.getState().importProject(outcome.project);
-    return true;
+    return store.getState().importProject(outcome.project);
   } catch {
     toast("项目文件无效或版本不兼容", "error");
     return false;

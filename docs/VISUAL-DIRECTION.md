@@ -6,6 +6,19 @@ The visual direction follows the established Weftcanvas product language:
 a full-screen graphite workspace, compact floating tools, clear node geometry,
 and tactile feedback without ornamental effects.
 
+## A single studio
+
+The sign-in view, dashboard, direct workbench and canvas read the same early
+palette and day/night preference. 石墨 is neutral, 鸢尾 preserves blue-violet,
+月岩 pairs cold blue with slate; 墨黑, 素陶 and 糖彩 remain independent options.
+Do not hard-code the active button colour inside a route bundle. The sign-in
+film and dashboard share a mountain silhouette; no film runs on the canvas.
+
+星轨 is a preset, not another theme mode. Its clipped viewfinder corners,
+instrument-style tools, chart, eclipse, rounded flight paths, comet strokes,
+star pointer and magnetic sights must work separately, with any palette.
+The artwork stays behind content. Do not put gradients or glow on body text.
+
 ## Reference boundary
 
 The current Weftcanvas screenshot and the owner's written interaction
@@ -28,7 +41,7 @@ labels.
   float at the top without a structural header band.
 - Persistent creation tools form a narrow left rail. Editing commands use a
   small bottom-center dock, while viewport controls stay independent at the
-  bottom-right.
+  bottom-left.
 - Nodes use graphite surfaces, crisp gray borders, and restrained shadows.
 - Node type labels sit outside the upper-left corner. Nodes do not display a
   separate user-facing title row.
@@ -60,7 +73,7 @@ labels.
 
 - nested cards or a card for every section
 - large continuous blur layers
-- gradient surfaces, colored haze, glow, or decorative orbs
+- permanent haze or glow across the work surface
 - large pill buttons for ordinary icon actions
 - low-contrast white-on-white controls
 - oversized typography inside operational tools

@@ -147,6 +147,22 @@ describe("generation parameter option labels", () => {
     ).toEqual(["低", "中", "高"]);
   });
 
+  it("labels auto sizes and background choices without changing their wire options", () => {
+    const bg = parameter({ name: "background", label: "背景", type: "string" });
+    const options = ["transparent", "opaque", "auto"];
+    expect(options.map((value) => generationParameterOptionLabel(bg, value))).toEqual([
+      "透明",
+      "不透明",
+      "自动",
+    ]);
+    expect(
+      generationParameterOptionLabel(
+        parameter({ name: "size", label: "比例", type: "string" }),
+        "auto",
+      ),
+    ).toBe("自动");
+  });
+
   it("keeps unknown quality values and non-quality options unchanged", () => {
     const quality = parameter({ name: "quality", label: "质量", type: "string" });
     const speed = parameter({ name: "speed", label: "速度", type: "string" });

@@ -22,7 +22,11 @@ export function MiniAudioPlayer({
   src,
   label,
   onPlayingChange,
+  durationMs,
+  lazy,
 }: {
+  durationMs?: number | null;
+  lazy?: boolean;
   src: string;
   label: string;
   onPlayingChange?: (playing: boolean) => void;
@@ -68,10 +72,10 @@ export function MiniAudioPlayer({
   // 换源（换歌）重置进度与播放态。
   useEffect(() => {
     setCurrentTime(0);
-    setDuration(0);
+    setDuration((durationMs ?? 0) / 1000);
     setDragValue(null);
     syncPlaying(false);
-  }, [src, syncPlaying]);
+  }, [src, syncPlaying, durationMs]);
 
   const toggle = () => {
     if (!audioRef) return;
@@ -90,7 +94,7 @@ export function MiniAudioPlayer({
 
   return (
     <div className="wc-mini-player nodrag nowheel">
-      <audio ref={setAudioRef} src={src} preload="metadata" aria-label={label} />
+      <audio ref={setAudioRef} src={src} preload={lazy ? "none" : "metadata"} aria-label={label} />
       <button
         type="button"
         className="wc-mini-player-toggle"

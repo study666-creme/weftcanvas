@@ -32,6 +32,7 @@ import {
 } from "../../lib/home-data";
 import type { ProjectSummary } from "../../lib/project-summary-storage";
 import { HomeMediaThumb } from "./home-media-thumb";
+import { LibraryArt } from "./library-art";
 import {
   deleteProject,
   duplicateProject,
@@ -508,9 +509,9 @@ export function HomeProjectsSection({
         </div>
       ) : (
         <div className="wc-home-empty">
-          <Workflow aria-hidden="true" />
+          <LibraryArt kind="projects" />
           <strong>还没有项目</strong>
-          <p>新建一张画布，或导入之前导出的项目文件 / 完整备份。</p>
+          <p>从一张空白画布开始，或导入已有项目与备份。</p>
           <div className="wc-home-empty-actions">
             <button type="button" className="wc-home-button is-primary" onClick={onCreate}>
               <Plus aria-hidden="true" />

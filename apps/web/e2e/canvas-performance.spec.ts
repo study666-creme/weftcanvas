@@ -52,6 +52,7 @@ const VIDEO_MODEL = {
 type NetworkState = { unmocked: string[]; external: string[]; posts: string[] };
 
 type RuntimeMetrics = {
+  writes: Array<{ at: number; key: string; moving: string | undefined }>;
   setItemCalls: number[];
   indexedDbOpens: number[];
   idbPuts: number[];
@@ -109,10 +110,14 @@ test("dense grouped canvas pans within hard thresholds with zero per-frame persi
   }
   expect(mountedGroups).toBeLessThanOrEqual(40);
   // 柔弧断言使用当前 .is-soft-curve（旧实现是两段 .is-gravity + wc-edge-gravity-depth）。
-  await expect(page.locator(".wc-edge-renderer.is-soft-curve").first()).toBeVisible();
+  // Horizontal paths have a zero-height SVG bounding rectangle. Verify a
+  // painted diagonal return rather than asking Playwright to see a 0px box.
+  await expect(page.locator(".wc-edge-renderer.is-soft-curve:visible").first()).toBeVisible();
   expect(await page.locator(".wc-edge-gravity-depth").count()).toBe(0);
-  // onlyRenderVisibleElements 只挂载视口内连线；图上共 239 条。
-  const visibleEdges = await page.locator(".react-flow__edge").count();
+  // Overscan hides complete SVG roots outside the guard. Count painted links, not hidden roots.
+  const visibleEdges = await page
+    .locator(".react-flow__edges > svg:not([data-wc-edge-absent]) .react-flow__edge")
+    .count();
   report("visible-edges", visibleEdges);
   expect(visibleEdges).toBeGreaterThan(30);
   await page.waitForTimeout(600);
@@ -242,6 +247,7 @@ test("dense grouped canvas pans within hard thresholds with zero per-frame persi
 });
 
 test("space press-to-pan feedback stays under 50ms", async ({ page }) => {
+  await seedDenseProject(page);
   await page.goto("/canvas");
   await expect(page.locator(".wc-canvas-entry-loader")).toHaveCount(0, { timeout: 15_000 });
   await expect(page.locator(".react-flow__node-weftcanvas").first()).toBeVisible();
@@ -307,6 +313,7 @@ test("control/meta wheel zoom commits once and restores the viewport after refre
   });
 
   const wheelAt = Date.now();
+  const wheelStart = await page.evaluate(() => performance.now());
   await page.keyboard.down("Control");
   await page.mouse.move(paneBox!.x + paneBox!.width * 0.5, paneBox!.y + paneBox!.height * 0.5);
   await page.mouse.wheel(0, -420);
@@ -326,6 +333,7 @@ test("control/meta wheel zoom commits once and restores the viewport after refre
         .length,
   );
   report("wheel-setItem-during-gesture", duringGesture);
+  if (duringGesture) await reportWrites(page, wheelStart);
   expect(duringGesture).toBe(0);
   await page.waitForTimeout(900);
   const wheelDiagnostics = await page.evaluate(() => {
@@ -394,7 +402,9 @@ test("generation panel pans with bounded synchronous layout reads", async ({ pag
   await videoNode.locator(".wc-node-drag-strip").click();
   const composer = page.locator("[data-node-prompt-composer]");
   await expect(composer).toBeVisible();
-  await expect(composer.locator("[data-generation-model-select]")).toHaveValue("perf-video-1");
+  await expect(composer.getByRole("button", { name: "模型", exact: true })).toContainText(
+    VIDEO_MODEL.label,
+  );
   await page.waitForTimeout(400);
 
   const pane = page.locator(".react-flow__pane");
@@ -477,7 +487,12 @@ test("forty visible server images load while panning without permanent failure",
 }, testInfo) => {
   const network = (page as Page & { __networkState: NetworkState }).__networkState;
   await seedImageProject(page);
-  await page.route("**/api/v1/media/*/content", async (route) => {
+  let releaseImages!: () => void;
+  const pendingImages = new Promise<void>((resolve) => {
+    releaseImages = resolve;
+  });
+  await page.route("**/api/v1/media/*/content*", async (route) => {
+    await pendingImages;
     await new Promise((resolve) => setTimeout(resolve, 220));
     await route.fulfill({ body: PIXEL, contentType: "image/png" });
   });
@@ -489,7 +504,10 @@ test("forty visible server images load while panning without permanent failure",
   await expect.poll(() => imageNodes.count()).toBeGreaterThanOrEqual(35);
   // 加载期间保持固定尺寸安静占位：等待中的节点没有永久失败状态。
   await expect.poll(() => page.locator(".wc-media-result-state.is-error").count()).toBe(0);
-  const loadingCount = await page.locator(".wc-media-result-state:not(.is-error)").count();
+  const loading = page.locator(".wc-media-result-state:not(.is-error)");
+  await expect(loading.first()).toBeAttached();
+  const loadingCount = await loading.count();
+  releaseImages();
   report("images-loading-during-pan", { loadingCount, total: await imageNodes.count() });
   expect(loadingCount).toBeGreaterThan(0);
 
@@ -535,6 +553,7 @@ test("forty visible server images load while panning without permanent failure",
     { startedAt: dragStart, finishedAt: dragEnd },
   );
   report("images-idb-puts-during-gesture", idbPutsDuringGesture);
+  if (idbPutsDuringGesture) await reportWrites(page, dragStart);
   expect(idbPutsDuringGesture).toBe(0);
 
   // 边加载边平移期间无 >=50ms Long Task（只统计严格拖拽窗口）。
@@ -564,7 +583,7 @@ test("forty visible server images load while panning without permanent failure",
         }),
       { timeout: 10_000 },
     )
-    .toBeGreaterThanOrEqual(35);
+    .toBe(40);
   // 手势结束后缓存落盘在空闲期补跑完成（持久化不丢失）。
   await expect
     .poll(
@@ -597,7 +616,7 @@ test("forty visible server images load while panning without permanent failure",
   });
   expect(result.permanentErrors).toBe(0);
   expect(result.brokenImages).toBe(0);
-  expect(result.decoded).toBeGreaterThanOrEqual(35);
+  expect(result.decoded).toBe(40);
 
   expect(network.unmocked, `unmocked /api: ${network.unmocked.join(", ")}`).toEqual([]);
   expect(network.external, `external: ${network.external.join(", ")}`).toEqual([]);
@@ -874,6 +893,11 @@ async function installCanvasApiMocks(page: Page) {
   const now = new Date();
   const fetchedAt = new Date(now.getTime() - 1_000);
   const expiresAt = new Date(now.getTime() + 60_000);
+  for (const feed of ["site-changes", "announcements"]) {
+    await page.route("**/api/v1/" + feed + "*", (route) =>
+      route.fulfill({ json: { ok: true, data: [] } }),
+    );
+  }
   await page.route("**/api/v1/auth/session", (route) =>
     route.fulfill({ json: { ok: true, data: null } }),
   );
@@ -1011,9 +1035,22 @@ async function installCanvasApiMocks(page: Page) {
   );
 }
 
+async function reportWrites(page: Page, since: number) {
+  const writes = await page.evaluate((start) => {
+    const metrics = (window as Window & { __canvasPerfMetrics: RuntimeMetrics })
+      .__canvasPerfMetrics;
+    return metrics.writes
+      .filter(({ at }) => at > start)
+      .slice(0, 6)
+      .map(({ at, key, moving }) => ({ delay: Math.round(at - start), key, moving }));
+  }, since);
+  report("write-diagnostics", writes);
+}
+
 async function installRuntimeMetrics(page: Page) {
   await page.addInitScript(() => {
     const metrics = {
+      writes: [] as RuntimeMetrics["writes"],
       setItemCalls: [] as number[],
       indexedDbOpens: [] as number[],
       idbPuts: [] as number[],
@@ -1023,6 +1060,11 @@ async function installRuntimeMetrics(page: Page) {
     const originalSetItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function (...args: [string, string]) {
       metrics.setItemCalls.push(performance.now());
+      metrics.writes.push({
+        at: performance.now(),
+        key: args[0],
+        moving: document.querySelector(".wc-workspace")?.className,
+      });
       return originalSetItem.apply(this, args);
     };
     const originalOpen = IDBFactory.prototype.open;
@@ -1033,6 +1075,11 @@ async function installRuntimeMetrics(page: Page) {
     const originalPut = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args: [unknown, IDBValidKey?]) {
       metrics.idbPuts.push(performance.now());
+      metrics.writes.push({
+        at: performance.now(),
+        key: this.name,
+        moving: document.querySelector(".wc-workspace")?.className,
+      });
       return Reflect.apply(originalPut, this, args) as IDBRequest;
     };
     if (typeof PerformanceObserver !== "undefined") {

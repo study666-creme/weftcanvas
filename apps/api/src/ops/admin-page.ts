@@ -32,6 +32,9 @@ ${ADMIN_THEME_CSS}
    nowrap 里不会折行，第二个输入框会横着溢出整张表）。 */
 #modelRows .wc-name-input input { display: block; width: 100%; }
 #modelRows .wc-name-input input + input { margin-top: 4px; }
+/* 上游令牌：状态徽标 + 输入框竖排（表格 nowrap，横排会撑破整表）。 */
+.wc-keycell { display: flex; flex-direction: column; gap: 4px; min-width: 132px; }
+.wc-keycell .wc-cell-input { width: 100%; }
 .wc-user-cell code { display: block; }
 .wc-user-cell .wc-sub { display: block; }
 /* 徽标默认跟在文字后（margin-left 6px）；单独占格的列要贴齐表头。 */
@@ -81,6 +84,7 @@ ${ADMIN_THEME_CSS}
     <button id="tab-jobs" class="wc-tab" type="button">任务</button>
     <button id="tab-models" class="wc-tab" type="button">模型运营</button>
     <button id="tab-notices" class="wc-tab" type="button">公告</button>
+    <!--gallery-review-->
   </nav>
 
   <section id="page-overview">
@@ -117,6 +121,13 @@ ${ADMIN_THEME_CSS}
       <thead><tr><th>任务</th><th>用户</th><th>模型</th><th>状态</th><th>错误</th><th>更新时间</th></tr></thead>
       <tbody id="jobs"><tr><td colspan="6" class="wc-empty">点「加载」拉取任务</td></tr></tbody>
     </table></div>
+
+    <h2 class="wc-h2">托管生成任务</h2>
+    <p class="wc-sub">画布「任务记录」里的任务（Prompt Hub）。客服凭任务号查上游任务号与结算回执，再到中继站后台核对。</p>
+    <div class="wc-tablewrap"><table class="wc-table">
+      <thead><tr><th>任务</th><th>上游任务</th><th>用户</th><th>模型</th><th>状态</th><th>结算</th><th>错误</th><th>更新时间</th></tr></thead>
+      <tbody id="hostedJobs"><tr><td colspan="8" class="wc-empty">点「加载」拉取托管任务</td></tr></tbody>
+    </table></div>
   </section>
 
   <section id="page-models" hidden>
@@ -139,9 +150,9 @@ ${ADMIN_THEME_CSS}
     <div class="wc-tablewrap"><table class="wc-table">
       <thead><tr>
         <th>模型</th><th>类型</th><th>成功率(7天)</th><th title="跟随上游目录的价格；改价后仅供参考">上游价</th><th>自定义价（元）</th>
-        <th>分区</th><th>显示名 / 简介</th><th>展示</th>
+        <th>分区</th><th>显示名 / 简介</th><th title="该模型单独使用哪把上游令牌；留空 = 跟随全站默认">上游令牌</th><th>展示</th>
       </tr></thead>
-      <tbody id="modelRows"><tr><td colspan="8" class="wc-empty">点「加载」拉取模型目录</td></tr></tbody>
+      <tbody id="modelRows"><tr><td colspan="9" class="wc-empty">点「加载」拉取模型目录</td></tr></tbody>
     </table></div>
   </section>
 
@@ -168,6 +179,8 @@ ${ADMIN_THEME_CSS}
   var state = {
     tab: "overview", filter: "failed", loaded: false,
     overview: null, models: null, overrides: null, users: null, userQuery: "",
+    /** 按模型配的上游令牌状态（已脱敏）；null = 还没拉到。 */
+    keys: null, keysEnabled: false,
     notices: null,
   };
   function $(id) { return document.getElementById(id); }
@@ -313,6 +326,29 @@ ${ADMIN_THEME_CSS}
     api("GET", "/api/v1/admin/ops/jobs?status=" + state.filter + "&limit=20", null, function (part) {
       renderJobs(part.jobs);
     }, function (e) { msg("任务加载失败：" + e, "err"); });
+    api("GET", "/api/v1/admin/ops/hosted-jobs?status=" + state.filter + "&limit=20", null, function (part) {
+      renderHostedJobs(part.jobs);
+    }, function (e) {
+      $("hostedJobs").innerHTML = '<tr><td colspan="8" class="wc-empty">托管任务加载失败：' + esc(e) + "</td></tr>";
+    });
+  }
+  /* 托管任务：完整任务号/上游任务号都给全（客服要复制去中继站后台查），
+     结算按回执说话——没有回执显示「—」，绝不拿报价当实扣。 */
+  function renderHostedJobs(jobs) {
+    $("hostedJobs").innerHTML = jobs.length ? jobs.map(function (j) {
+      var cls = j.status === "failed" ? "wc-bad" : j.status === "completed" ? "wc-ok" : "wc-warn";
+      var settle = j.chargedCredits === null || j.chargedCredits === undefined
+        ? "—"
+        : (j.refunded === true ? "已退回 " : "实扣 ") + j.chargedCredits + " 积分";
+      return "<tr><td><code>" + esc(j.id) + "</code></td>"
+        + "<td><code>" + esc(j.upstreamJobId || "—") + "</code></td>"
+        + "<td><code>" + esc(j.ownerId) + "</code></td>"
+        + '<td class="wc-wide">' + esc(j.modelLabel || j.modelId) + "</td>"
+        + '<td class="' + cls + '">' + esc(j.status) + "</td>"
+        + "<td>" + esc(settle) + "</td>"
+        + "<td>" + esc(j.errorCode || "—") + "</td>"
+        + "<td>" + esc(when(j.updatedAt)) + "</td></tr>";
+    }).join("") : '<tr><td colspan="8" class="wc-empty">没有匹配的托管任务</td></tr>';
   }
 
   /* ---------- 模型运营 ---------- */
@@ -329,8 +365,25 @@ ${ADMIN_THEME_CSS}
   function overrideOf(id) {
     return (state.overrides && state.overrides.models && state.overrides.models[id]) || {};
   }
+  /**
+   * 上游令牌单元格：只显示「已配置 · sk-…abcd」或「走默认」，永远不回显明文。
+   * 输入框留空 = 不改；想取消覆盖就填一个「-」再保存（明确的意图，避免
+   * 「本来没配 → 空着保存」被误读成删除）。
+   */
+  function keyCell(m) {
+    if (!state.keysEnabled) return '<span class="wc-sub" title="未配置上游运营密钥，无法管理">不可用</span>';
+    var status = (state.keys && state.keys[m.id]) || null;
+    var configured = !!(status && status.configured);
+    var badge = configured
+      ? '<span class="wc-ok" title="单独使用这把令牌">已配置 · sk-…' + esc(status.hint || "????") + "</span>"
+      : '<span class="wc-sub">走默认' + (state.keysDefaultHint ? " (…" + esc(state.keysDefaultHint) + ")" : "") + "</span>";
+    return '<div class="wc-keycell">' + badge
+      + '<input class="wc-cell-input wc-small" data-field="upstreamKey" type="password" autocomplete="off"'
+      + ' placeholder="留空不改，- 取消" value="">'
+      + "</div>";
+  }
   function renderModels() {
-    if (!state.models) { $("modelRows").innerHTML = '<tr><td colspan="8" class="wc-empty">点「加载」拉取模型目录</td></tr>'; return; }
+    if (!state.models) { $("modelRows").innerHTML = '<tr><td colspan="9" class="wc-empty">点「加载」拉取模型目录</td></tr>'; return; }
     var q = $("search").value.replace(/^\\s+|\\s+$/g, "").toLowerCase();
     var modality = $("modality").value;
     var onlyHidden = $("onlyHidden").checked;
@@ -345,7 +398,7 @@ ${ADMIN_THEME_CSS}
       if (q && (m.id + " " + m.label).toLowerCase().indexOf(q) < 0) continue;
       rows.push(m);
     }
-    if (!rows.length) { $("modelRows").innerHTML = '<tr><td colspan="8" class="wc-empty">没有匹配的模型</td></tr>'; return; }
+    if (!rows.length) { $("modelRows").innerHTML = '<tr><td colspan="9" class="wc-empty">没有匹配的模型</td></tr>'; return; }
     $("modelRows").innerHTML = rows.map(function (m) {
       var o = overrideOf(m.id);
       var priceCell;
@@ -381,6 +434,7 @@ ${ADMIN_THEME_CSS}
         + '<option value="promo"' + (o.zone === "promo" ? " selected" : "") + ">特惠</option></select></td>"
         + '<td class="wc-name-input"><input class="wc-cell-input" data-field="displayName" type="text" maxlength="60" placeholder="不改名" title="站内显示名；留空沿用上游名称" value="' + esc(o.displayName || "") + '">'
         + '<input class="wc-cell-input" data-field="description" type="text" maxlength="400" placeholder="不改简介" title="站内简介；留空沿用上游描述" value="' + esc(o.description || "") + '"></td>'
+        + '<td>' + keyCell(m) + "</td>"
         + '<td><input data-field="visible" type="checkbox"' + (o.hidden === true ? "" : " checked") + "></td>"
         + "</tr>";
     }).join("");
@@ -388,10 +442,21 @@ ${ADMIN_THEME_CSS}
   function parse(v) { var n = Number(v); return isFinite(n) && n >= 0 && v !== "" ? n : null; }
   function saveModels() {
     var models = {};
+    var keyPatch = {};
+    var keyCount = 0;
     var trs = $("modelRows").querySelectorAll("tr[data-id]");
     for (var i = 0; i < trs.length; i++) {
       var tr = trs[i];
       var id = tr.getAttribute("data-id");
+      // 上游令牌：留空 = 不动；"-" = 取消覆盖回落到全站默认；其它 = 设置新令牌。
+      if (state.keysEnabled) {
+        var keyEl = tr.querySelector("[data-field=upstreamKey]");
+        if (keyEl) {
+          var keyRaw = keyEl.value.replace(/^\s+|\s+$/g, "");
+          if (keyRaw === "-") { keyPatch[id] = null; keyCount++; }
+          else if (keyRaw) { keyPatch[id] = { key: keyRaw }; keyCount++; }
+        }
+      }
       var entry = {};
       var visibleEl = tr.querySelector("[data-field=visible]");
       if (visibleEl && !visibleEl.checked) entry.hidden = true;
@@ -418,16 +483,35 @@ ${ADMIN_THEME_CSS}
     }
     $("save").disabled = true;
     $("saveMsg").textContent = "保存中…"; $("saveMsg").className = "wc-sub";
-    api("PUT", "/api/v1/admin/model-overrides", { models: models }, function (data) {
-      state.overrides = data.overrides;
+    // 令牌写在上游 provider 那边，和画布自己的目录覆盖是两次独立保存：
+    // 先存令牌（它可能失败），再存画布覆盖，任一步失败都如实报出来。
+    var finish = function (suffix, cls) {
       $("save").disabled = false;
-      $("saveMsg").textContent = "已保存，目录版本号自动轮转，报价与选择器即时生效";
-      $("saveMsg").className = "wc-sub wc-ok";
+      $("saveMsg").textContent = suffix; $("saveMsg").className = "wc-sub " + cls;
       renderModels();
-    }, function (e) {
-      $("save").disabled = false;
-      $("saveMsg").textContent = "保存失败：" + e; $("saveMsg").className = "wc-sub wc-bad";
-    });
+    };
+    var saveOverrides = function () {
+      api("PUT", "/api/v1/admin/model-overrides", { models: models }, function (data) {
+        state.overrides = data.overrides;
+        finish("已保存，目录版本号自动轮转，报价与选择器即时生效", "wc-ok");
+      }, function (e) {
+        $("save").disabled = false;
+        $("saveMsg").textContent = "保存失败：" + e; $("saveMsg").className = "wc-sub wc-bad";
+      });
+    };
+    if (keyCount > 0) {
+      api("PUT", "/api/v1/admin/upstream-keys", { models: keyPatch }, function (data) {
+        state.keys = data.models || {};
+        state.keysDefaultHint = data.defaultHint || null;
+        saveOverrides();
+      }, function (e) {
+        $("save").disabled = false;
+        $("saveMsg").textContent = "上游令牌保存失败：" + e; $("saveMsg").className = "wc-sub wc-bad";
+        renderModels();
+      });
+      return;
+    }
+    saveOverrides();
   }
 
   /* ---------- 公告 ---------- */
@@ -579,6 +663,14 @@ ${ADMIN_THEME_CSS}
     loadNotices();
     state.users = null;
     if (state.tab === "users") loadUsers();
+    // 上游令牌状态：没配上游运营密钥时端点 404，这里如实降级成「不可用」。
+    api("GET", "/api/v1/admin/upstream-keys", null, function (data) {
+      state.keys = data.models || {};
+      state.keysDefaultHint = data.defaultHint || null;
+      state.keysDefaultConfigured = data.defaultConfigured === true;
+      state.keysEnabled = true;
+      renderModels();
+    }, function () { state.keysEnabled = false; renderModels(); });
     api("GET", "/api/v1/admin/model-overrides", null, function (data) {
       state.models = data.models; state.overrides = data.overrides;
       renderModels();

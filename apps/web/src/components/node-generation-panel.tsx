@@ -53,7 +53,6 @@ import {
   autoPickGenerationSettings,
   canRecoverUnavailableModelSelection,
   canonicalPlatformModelId,
-  composeModelParameters,
   defaultModelParameters,
   fixedMultiOutputImageCount,
   generationRequestQuantity,
@@ -74,7 +73,6 @@ import {
   composeReferenceAwarePrompt,
   generationReferenceError,
   prepareGenerationInputs,
-  REFERENCE_VIDEO_DURATIONS_PARAMETER,
   referenceCounts,
   referenceImageCapability,
   referenceImagePurposeFor,
@@ -87,6 +85,13 @@ import {
 } from "../lib/generation-inputs";
 import { probeServerMediaDurationMs } from "../lib/server-media-duration";
 import { partitionGenerationParameters } from "../lib/generation-parameter-groups";
+import {
+  composeGenerationParameters,
+  findOutputCountParameter,
+  isAmbiguousSubmissionFailure,
+  normalizeOutputQuantity,
+  resolveOutputCountRange,
+} from "../lib/generation-submit";
 import {
   findMjActionParameter,
   MJ_ACTION_DEPENDENT_NAMES,
@@ -1299,6 +1304,7 @@ export function NodeGenerationPanel({
             <span>模型</span>
             <CategorizedModelSelect
               value={modelId}
+              selectedParameters={parameters}
               models={models}
               disabled={catalogLoading || !models.length}
               onChange={chooseModel}
@@ -1393,6 +1399,7 @@ export function NodeGenerationPanel({
 
           <div
             className="wc-generation-compact-control wc-generation-model-control"
+            data-linked={linkedConfiguration ? "true" : undefined}
             onClick={clickNestedCanvasSelect}
           >
             <Sparkles aria-hidden="true" />
@@ -1400,6 +1407,7 @@ export function NodeGenerationPanel({
               <small>{linkedConfiguration ? "模型 · 由配置节点同步" : "模型"}</small>
               <CategorizedModelSelect
                 value={modelId}
+                selectedParameters={parameters}
                 models={models}
                 disabled={catalogLoading || !models.length || generationLocked}
                 onChange={chooseModel}
@@ -2323,76 +2331,6 @@ function outputCountOptions(min: number, max: number, step: number, unit: string
   return values.map((value) => ({ value: String(value), label: `${value} ${unit}` }));
 }
 
-function findOutputCountParameter(model: PublicModel | null) {
-  if (!model || model.modality !== "image") return null;
-  return (
-    model.parameters.find(
-      (parameter) =>
-        (parameter.type === "integer" || parameter.type === "number") &&
-        /^(?:n|count)$/i.test(parameter.name),
-    ) ?? null
-  );
-}
-
-function resolveOutputCountRange(model: PublicModel | null, parameter: ModelParameter | null) {
-  const fixedValue = parameter?.fixed === undefined ? null : Number(parameter.fixed);
-  if (fixedValue !== null && Number.isFinite(fixedValue) && fixedValue >= 1) {
-    const fixed = Math.max(1, Math.min(8, Math.round(fixedValue)));
-    return { min: fixed, max: fixed, step: 1 };
-  }
-  const modelMin = model?.modality === "image" ? model.output.minCount : 1;
-  const modelMax = model?.modality === "image" ? model.output.maxCount : 1;
-  const min = Math.max(1, modelMin, parameter?.min ?? 1);
-  const max = Math.max(min, Math.min(8, modelMax, parameter?.max ?? modelMax));
-  const step = parameter?.step && parameter.step > 0 ? Math.max(1, Math.round(parameter.step)) : 1;
-  return { min: Math.min(min, max), max, step };
-}
-
-function normalizeOutputQuantity(
-  value: unknown,
-  range: { min: number; max: number; step: number },
-) {
-  const numeric =
-    typeof value === "number" && Number.isFinite(value) ? Math.round(value) : range.min;
-  const stepped = range.min + Math.round((numeric - range.min) / range.step) * range.step;
-  return Math.max(range.min, Math.min(range.max, stepped));
-}
-
-function composeGenerationParameters(
-  model: PublicModel,
-  body: string,
-  configured: Record<string, unknown>,
-  outputCountParameter: ModelParameter | null,
-  outputQuantity: number,
-  videoDurations: number[] | null = null,
-) {
-  const parameters = composeModelParameters(model, body, configured);
-  if (outputCountParameter && outputCountParameter.fixed === undefined) {
-    parameters[outputCountParameter.name] = outputQuantity;
-  }
-  // 参考视频时长是随请求提交的目录参数（H3 要求它与参考视频成对出现），顺序
-  // 与 inputs.videos 一致；模型没发布这个参数或没有参考视频时保持原样。
-  if (videoDurations?.length) parameters[REFERENCE_VIDEO_DURATIONS_PARAMETER] = videoDurations;
-  return parameters;
-}
-
-/**
- * A submission outcome the server may have accepted even though the browser
- * never received the confirmation. Such a request must stay locked with its
- * original identity instead of becoming a fresh failed task.
- */
-function isAmbiguousSubmissionFailure(error: unknown) {
-  if (error instanceof CanvasApiError) {
-    return (
-      error.code === "NETWORK_UNAVAILABLE" ||
-      error.status === 408 ||
-      error.status === 425 ||
-      error.status >= 500
-    );
-  }
-  return true;
-}
-
 /**
  * 已有节点自己的画幅：优先用保存过的合法画幅值，其次用媒体本身的真实比例
  * 匹配模型发布的比例选项。创建者的默认画幅不能出现在这里——它只服务新建与
@@ -2520,9 +2458,11 @@ function jobStatusLabel(status: string) {
 
 function clickNestedCanvasSelect(event: MouseEvent<HTMLElement>) {
   const target = event.target instanceof Element ? event.target : null;
-  if (target?.closest(".wc-canvas-select-trigger")) return;
+  if (target?.closest(".wc-canvas-select-trigger, .wc-cat-select-trigger")) return;
   event.currentTarget
-    .querySelector<HTMLButtonElement>(".wc-canvas-select-trigger:not(:disabled)")
+    .querySelector<HTMLButtonElement>(
+      ".wc-canvas-select-trigger:not(:disabled), .wc-cat-select-trigger:not(:disabled)",
+    )
     ?.click();
 }
 

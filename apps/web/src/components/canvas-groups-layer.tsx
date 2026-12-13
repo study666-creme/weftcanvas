@@ -43,9 +43,7 @@ const GROUP_RESIZE_DIRECTIONS: GroupResizeDirection[] = [
   "top-left",
 ];
 const GROUP_VIEWPORT_MARGIN = 320;
-// 可见性裁剪只做粗粒度更新：平移时以 720px 的 tile 为步长重算，
-// 移动结束后在 settle 阶段再做一次精确裁剪，避免每帧重扫全部组合。
-const GROUP_CULL_TILE_SIZE = 720;
+// Compare numeric guard bands, never allocate tile keys at pointer frequency.
 const GROUP_CULL_SETTLE_MS = 120;
 
 type FlowViewportBounds = {
@@ -140,7 +138,7 @@ const CanvasGroupsLayerContent = memo(function CanvasGroupsLayerContent() {
       const resized = state.width !== previous.width || state.height !== previous.height;
       if (!moving && !resized) return;
       const next = readFlowViewportBounds(flowStore);
-      if (resized || tileChanged(cullViewportRef.current, next)) apply(next);
+      if (resized || crossedGuard(cullViewportRef.current, next, state.transform[2])) apply(next);
       if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
       settleTimer.current = window.setTimeout(() => {
         settleTimer.current = null;
@@ -559,11 +557,12 @@ function readFlowViewportBounds(
 ): FlowViewportBounds {
   const state = flowStore.getState();
   const zoom = state.transform[2] || 1;
+  const margin = GROUP_VIEWPORT_MARGIN / zoom;
   return {
-    left: -state.transform[0] / zoom - GROUP_VIEWPORT_MARGIN,
-    top: -state.transform[1] / zoom - GROUP_VIEWPORT_MARGIN,
-    right: (state.width - state.transform[0]) / zoom + GROUP_VIEWPORT_MARGIN,
-    bottom: (state.height - state.transform[1]) / zoom + GROUP_VIEWPORT_MARGIN,
+    left: -state.transform[0] / zoom - margin,
+    top: -state.transform[1] / zoom - margin,
+    right: (state.width - state.transform[0]) / zoom + margin,
+    bottom: (state.height - state.transform[1]) / zoom + margin,
   };
 }
 
@@ -576,18 +575,12 @@ function sameViewportBounds(previous: FlowViewportBounds, next: FlowViewportBoun
   );
 }
 
-function tileChanged(previous: FlowViewportBounds, next: FlowViewportBounds) {
-  const previousKey = [
-    Math.floor(previous.left / GROUP_CULL_TILE_SIZE),
-    Math.floor(previous.top / GROUP_CULL_TILE_SIZE),
-    Math.floor(previous.right / GROUP_CULL_TILE_SIZE),
-    Math.floor(previous.bottom / GROUP_CULL_TILE_SIZE),
-  ].join(":");
-  const nextKey = [
-    Math.floor(next.left / GROUP_CULL_TILE_SIZE),
-    Math.floor(next.top / GROUP_CULL_TILE_SIZE),
-    Math.floor(next.right / GROUP_CULL_TILE_SIZE),
-    Math.floor(next.bottom / GROUP_CULL_TILE_SIZE),
-  ].join(":");
-  return previousKey !== nextKey;
+function crossedGuard(previous: FlowViewportBounds, next: FlowViewportBounds, zoom: number) {
+  const guard = GROUP_VIEWPORT_MARGIN / (zoom || 1) / 2;
+  return (
+    previous.left > next.left + guard ||
+    previous.top > next.top + guard ||
+    previous.right < next.right - guard ||
+    previous.bottom < next.bottom - guard
+  );
 }

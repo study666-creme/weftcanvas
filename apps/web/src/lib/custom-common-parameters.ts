@@ -47,7 +47,10 @@ export const CUSTOM_COMMON_ASPECT_RATIOS: readonly string[] = [
 ];
 export const CUSTOM_COMMON_IMAGE_RESOLUTIONS: readonly string[] = ["1K", "2K", "4K"];
 export const CUSTOM_COMMON_VIDEO_RESOLUTIONS: readonly string[] = ["480p", "720p", "1080p"];
-export const CUSTOM_COMMON_VIDEO_SECONDS: readonly string[] = ["5", "8", "10", "12", "15"];
+// 6 秒是上游的硬性档位：可灵带参考图时整单要求 6 秒（"reference images require
+// 6 seconds"），旧档位从 5 直接跳到 8，用户无法满足。通用档位按「选项给够」
+// 的口径补上 6，能不能用仍由用户按自己的渠道判断。
+export const CUSTOM_COMMON_VIDEO_SECONDS: readonly string[] = ["5", "6", "8", "10", "12", "15"];
 
 /** 图片模态的参考图上限：与「没有能力目录的自建图片模型」保持一致。 */
 export const CUSTOM_COMMON_IMAGE_INPUT: ModelInputCount = { min: 0, max: 16, multiple: true };
@@ -72,7 +75,9 @@ function conceptKey(value: string) {
 }
 
 const ASPECT_KEYS = ["aspectratio", "ratio", "size"];
-const RESOLUTION_KEYS = ["resolution", "imagesize", "size"];
+// `hd` 是 Midjourney 稳定版表达 2K 的布尔开关。目录声明了 hd 就说明分辨率概念
+// 已经由它覆盖，再补一个 resolution 只会在稳定版端点上被判成非法字段。
+const RESOLUTION_KEYS = ["resolution", "imagesize", "size", "hd"];
 const DURATION_KEYS = ["seconds", "duration", "durationseconds"];
 const NEGATIVE_PROMPT_KEYS = ["negativeprompt", "negative", "negprompt", "negativeprompts"];
 const SEED_KEYS = ["seed", "randomseed", "seednumber"];
@@ -313,6 +318,37 @@ function withCommonMedia(
 }
 
 /**
+ * Midjourney 稳定族（`mj-v8.2`、`Midjourney v8.2-稳定` 这类带点版本号）的端点
+ * 契约里没有 resolution：画面比例走 size、2K 走 hd，多带一个 resolution 会被
+ * 上游 400 拒（"该模型不支持 resolution 参数…请移除后重试"）。高速（`mj-v82`）
+ * 与特惠（`Midjourney v8.2-特惠`）走另一套契约，不能一并跳过。
+ */
+function isResolutionlessMidjourney(model: PublicModel, route: CustomApiRoute) {
+  return [route.sourceModelId, model.id].some((value) => {
+    const id = value.trim().toLowerCase();
+    if (!id || /特惠|高速|promo|turbo/.test(id)) return false;
+    return /^mj-v\d+\.\d+$/.test(id) || /^midjourney v\d+\.\d+(?:-稳定)?$/.test(id);
+  });
+}
+
+/** 稳定族连目录里自带的 resolution 也要摘掉：该端点只认 size + hd。 */
+function withoutResolutionParameter(model: PublicModel, route: CustomApiRoute) {
+  return {
+    model: {
+      ...model,
+      parameters: model.parameters.filter((parameter) => parameter.name.trim() !== "resolution"),
+    },
+    route: {
+      ...route,
+      parameters: route.parameters.filter(
+        (parameter) =>
+          parameter.name.trim() !== "resolution" && parameter.path.trim() !== "resolution",
+      ),
+    },
+  };
+}
+
+/**
  * 给自定义模型补上常用参数与参考素材：模型侧出芯片（UI）与输入槽位，路由侧出下发字段。
  * 路由为 null（模型没有可用协议）时原样返回——那种模型本来就生成不了。
  */
@@ -321,19 +357,23 @@ export function withCommonCustomParameters(
   route: CustomApiRoute | null,
 ): { model: PublicModel; route: CustomApiRoute | null } {
   if (!route) return { model, route };
-  const declared = declaredConcepts(model, route);
-  const additions = commonSpecs(model.modality).filter((spec) => !isCovered(spec, declared));
+  const resolutionless = isResolutionlessMidjourney(model, route);
+  const base = resolutionless ? withoutResolutionParameter(model, route) : { model, route };
+  const declared = declaredConcepts(base.model, base.route);
+  const additions = commonSpecs(base.model.modality)
+    .filter((spec) => !(resolutionless && spec.parameter.name === "resolution"))
+    .filter((spec) => !isCovered(spec, declared));
   const withParameters = additions.length
     ? {
         model: {
-          ...model,
-          parameters: [...model.parameters, ...additions.map((item) => item.parameter)],
+          ...base.model,
+          parameters: [...base.model.parameters, ...additions.map((item) => item.parameter)],
         },
         route: {
-          ...route,
-          parameters: [...route.parameters, ...additions.map((item) => item.wire)],
+          ...base.route,
+          parameters: [...base.route.parameters, ...additions.map((item) => item.wire)],
         },
       }
-    : { model, route };
+    : base;
   return withCommonMedia(withParameters.model, withParameters.route);
 }

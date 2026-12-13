@@ -25,6 +25,7 @@ registerAll("canvasVisualStyle", [
   { id: "imax", label: "巨幕" },
   // 敛锋：连续曲率收角。只换几何与边光，颜色仍走 --wc-* 令牌。
   { id: "facet", label: "敛锋" },
+  { id: "orbit", label: "取景" },
 ]);
 
 registerAll("chromeVisualStyle", [
@@ -32,6 +33,7 @@ registerAll("chromeVisualStyle", [
   { id: "studio", label: "无界" },
   { id: "classic", label: "经典" },
   { id: "onyx", label: "纯黑" },
+  { id: "orbit", label: "舷窗" },
 ]);
 
 registerAll("canvasBackgroundStyle", [
@@ -40,6 +42,7 @@ registerAll("canvasBackgroundStyle", [
   { id: "starfield", label: "星空" },
   { id: "water", label: "水面" },
   { id: "onyx", label: "纯黑" },
+  { id: "orbit", label: "星图" },
 ]);
 
 registerAll("generationEffectStyle", [
@@ -47,6 +50,7 @@ registerAll("generationEffectStyle", [
   { id: "nebula", label: "星云" },
   { id: "water", label: "水镜" },
   { id: "quiet", label: "光环" },
+  { id: "orbit", label: "星蚀" },
 ]);
 
 registerAll("edgePathStyle", [
@@ -59,19 +63,25 @@ registerAll("edgePathStyle", [
   // calculateControlOffset 在 distance>=0 时把控制点偏移钉死为 0.5*distance，
   // 普通左→右连线的弧度与曲率无关。想改常规弧度得换 geometry，别调这个数。
   { id: "gossamer", label: "游丝", geometry: "taut", pathCurvature: 0.42 },
+  { id: "orbit", label: "航迹", geometry: "orbit" },
 ]);
 
 registerAll("edgeFlowStyle", [
   { id: "stream", label: "流光" },
   { id: "stardust", label: "星点" },
+  // 多巴胺：四色糖果粒子沿连线循环，闲置也常驻（小画布），见 weftcanvas-edge.tsx。
+  { id: "dopamine", label: "多巴胺" },
+  { id: "orbit", label: "彗尾" },
 ]);
 
 registerAll("cursorStyle", [
   { id: "classic", label: "质感" },
   { id: "precision", label: "精确" },
+  { id: "orbit", label: "星芒" },
 ]);
 
 registerAll("nodePortStyle", [
   { id: "classic", label: "质感" },
   { id: "compact", label: "简洁" },
+  { id: "orbit", label: "星标" },
 ]);

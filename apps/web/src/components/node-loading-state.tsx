@@ -74,8 +74,18 @@ export function NodeLoadingState({
   const mediaGeneration = activity === "generation" && (variant === "image" || variant === "video");
   const quietGeneration =
     mediaGeneration && generationEffectStyle === "quiet" && !stalled && !observationExhausted;
+  const orbitGeneration =
+    activity === "generation" &&
+    generationEffectStyle === "orbit" &&
+    !stalled &&
+    !observationExhausted &&
+    !pendingConfirmation;
   const cinematicGeneration =
-    mediaGeneration && generationEffectStyle !== "quiet" && !stalled && !observationExhausted;
+    mediaGeneration &&
+    generationEffectStyle !== "quiet" &&
+    generationEffectStyle !== "orbit" &&
+    !stalled &&
+    !observationExhausted;
   const indeterminate =
     pendingConfirmation || value === null || (activity === "generation" && value === 0);
   const valueLabel = observationExhausted
@@ -130,6 +140,7 @@ export function NodeLoadingState({
       data-loading-activity={activity}
       data-generation-stage={activity === "generation" ? generationStage : undefined}
       data-generation-effect={generationEffectStyle}
+      data-orbit-scene={orbitGeneration || undefined}
       data-stalled={stalled ? "true" : undefined}
       data-observation-exhausted={observationExhausted ? "true" : undefined}
     >
@@ -169,12 +180,16 @@ export function NodeLoadingState({
             </span>
           </div>
         </>
-      ) : activity === "generation" && !observationExhausted ? (
+      ) : activity === "generation" &&
+        !observationExhausted &&
+        generationEffectStyle !== "orbit" ? (
         <div className="wc-node-loading-beam" aria-hidden="true" />
       ) : null}
       {!cinematicGeneration && !quietGeneration ? (
         <div className="wc-node-loading-content">
-          {!observationExhausted ? (
+          {orbitGeneration ? (
+            <span className="wc-orbit-eclipse" aria-hidden="true" />
+          ) : !observationExhausted ? (
             <span className="wc-node-loading-spinner" aria-hidden="true" />
           ) : null}
           <span className="wc-node-loading-copy">

@@ -30,9 +30,7 @@ export const DOCK_TARGETS: readonly DockTarget[] = [
  * 背和长发藏在墙后），横向面板用正面趴（头和胸口在边沿上方）。
  *
  * - PEEK_WALL_VISIBLE：侧身贴墙时，身宽露出多少（其余在墙后）。
- *   按钮宽 80（= --whale-w 68 + 12）、侧身 sprite 宽 0.88*68 ≈ 59.8 且在按钮里
- *   居中，所以按钮系数 0.46 ≈ sprite 露出 45%（脸 + 前襟 + 裙摆一角）。
- *   改 CSS 里侧面的缩放系数，这里要跟着调。
+ *   测量基准是按钮宽度。鲸鱼娘小角度探头时需多留出远侧眼睛的位置。
  * - PEEK_LEDGE_HIDDEN：趴横向面板顶边时，身高有多少被面板盖住。
  */
 export const PEEK_WALL_VISIBLE = 0.46;
@@ -179,6 +177,7 @@ export function resolveCompanionPlacement(
   anchor: CompanionAnchor | null,
   size: { width: number; height: number },
   bounds: Rect,
+  wallVisible = PEEK_WALL_VISIBLE,
 ): Placement | null {
   if (!anchor) return null;
   const halfWidth = size.width / 2;
@@ -203,11 +202,9 @@ export function resolveCompanionPlacement(
   if (anchor.dock === "agent-drawer") {
     // 墙壁后探头（竖直的墙）：侧身贴在抽屉左缘，脸和前襟露在画布侧，
     // 背和长发藏在抽屉后面。x 是中心点：
-    //   露出 sprite 左段 PEEK_WALL_VISIBLE ⇒ sprite 左缘 = left - PEEK_WALL_VISIBLE * width
-    //   ⇒ x = left - width * (PEEK_WALL_VISIBLE - 0.5)
-    // （两侧都按**按钮**宽算；sprite 在按钮里居中，所以比例换算成立。）
+    //   按钮左缘 = left - wallVisible * width。
     const x = clamp(
-      left - size.width * (PEEK_WALL_VISIBLE - 0.5),
+      left - size.width * (wallVisible - 0.5),
       -size.width * 0.4,
       bounds.width - halfWidth,
     );
