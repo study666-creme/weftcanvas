@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { skipOnboardingTour } from "./onboarding.fixture";
 
@@ -25,6 +25,7 @@ const workflow = {
   edges: [{ source: "n0", target: "n1" }],
 };
 const movie = fileURLToPath(new URL("./fixtures/inspiration/tidal.mp4", import.meta.url));
+const coverImage = fileURLToPath(new URL("../public/inspiration/alpine.webp", import.meta.url));
 test.beforeEach(async ({ page }) => {
   await skipOnboardingTour(page);
   await page.route("**/api/v1/showcase/videos?*", (route) =>
@@ -120,6 +121,7 @@ test("公开成片不会出现流程入口，关闭直达链接后不会再次�
   const dialog = page.getByRole("dialog", { name: film.title });
   await expect(dialog.getByText("仅分享成片")).toBeVisible();
   await expect(dialog.getByText("进入创作流程")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /设置封面|更换封面/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page).not.toHaveURL(/video=/);
@@ -208,7 +210,7 @@ test("公开成片在窄屏中保持可用，降低动态效果时不会自动�
   );
 });
 
-test("创作历史发布默认只分享成片，开启流程后需重新确认", async ({ page }) => {
+async function asAuthor(page: Page) {
   const author = {
     id: "77777777-7777-4777-8777-777777777777",
     email: "maker@example.test",
@@ -220,6 +222,130 @@ test("创作历史发布默认只分享成片，开启流程后需重新确认",
       json: { ok: true, data: { user: author, expiresAt: "2099-08-22T00:00:00.000Z" } },
     }),
   );
+}
+
+test("已发布作品可以单独换封面：取消不写入、出错能重试、原流程仍可打开", async ({ page }) => {
+  await asAuthor(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**" + root + "/" + id, (route) =>
+    route.fulfill({ json: { ok: true, data: { ...film, workflow } } }),
+  );
+  let edits = 0;
+  let publishes = 0;
+  let refreshed = false;
+  const fields: string[][] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith(root)) publishes++;
+  });
+  await page.route("**" + root + "/" + id + "/poster*", (route) => {
+    if (route.request().method() === "GET") {
+      if (route.request().url().includes("?v=")) refreshed = true;
+      return route.fulfill({ path: coverImage });
+    }
+    if (route.request().method() !== "PUT") return route.abort();
+    const value = route.request().postDataJSON();
+    fields.push(Object.keys(value));
+    expect(value.poster.startsWith("data:image/jpeg;base64,")).toBe(true);
+    expect(value.poster.length).toBeLessThanOrEqual(200000);
+    if (++edits === 1) return route.fulfill({ status: 503, json: { ok: false } });
+    return route.fulfill({ json: { ok: true, data: film } });
+  });
+  await page.goto("/?tab=explore&feed=mine");
+  const card = page.getByRole("button", { name: "观看视频 航行" });
+  const art = card.locator("img");
+  await expect(art).toBeVisible();
+  await expect(art).toHaveCSS("object-fit", "contain");
+  const bounds = await art.boundingBox();
+  expect(bounds!.width / bounds!.height).toBeCloseTo(16 / 9, 1);
+  const caption = await card.locator(".wc-art-caption").boundingBox();
+  expect(caption!.y).toBeGreaterThanOrEqual(bounds!.y + bounds!.height - 1);
+  await card.click();
+  const dialog = page.getByRole("dialog", { name: film.title });
+  const edit = dialog.getByRole("button", { name: "更换封面" });
+  const save = dialog.getByRole("button", { name: "保存封面" });
+  const image = dialog.getByAltText("新封面预览");
+  await edit.click();
+  await expect(save).toBeDisabled();
+  await expect(dialog.getByAltText("当前公开封面")).toBeVisible();
+  const player = dialog.locator("video");
+  await player.evaluate(async (v) => {
+    v.muted = true;
+    await v.play();
+    v.pause();
+  });
+  await dialog.getByRole("button", { name: "用当前帧" }).click();
+  await expect(image).toBeVisible();
+  await expect(player).toBeHidden();
+  await dialog.getByRole("button", { name: "返回选帧" }).click();
+  await expect(player).toBeVisible();
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel("选择封面图片").setInputFiles(coverImage);
+  await expect(image).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeVisible();
+  expect(edits).toBe(0);
+  await edit.click();
+  const picker = page.waitForEvent("filechooser");
+  await dialog.getByRole("button", { name: "上传封面" }).click();
+  await (await picker).setFiles(coverImage);
+  await expect(image).toBeVisible();
+  await expect(image).toHaveCSS("object-fit", "contain");
+  await save.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(image).toBeVisible();
+  for (const [width, height] of [
+    [840, 390],
+    [320, 568],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(image).toBeInViewport();
+    await expect(dialog.getByAltText("当前公开封面")).toBeInViewport();
+    await expect(save).toBeInViewport({ ratio: 0.98 });
+    expect(await dialog.evaluate((n) => n.scrollWidth - n.clientWidth)).toBeLessThan(2);
+  }
+  await save.click();
+  await expect(dialog.getByText(/封面已更新/)).toBeVisible();
+  expect(fields).toEqual([["poster"], ["poster"]]);
+  expect(publishes).toBe(0);
+  await expect.poll(() => refreshed).toBe(true);
+  await dialog.getByText("进入创作流程").click();
+  await expect(page.locator(".wc-stage-node")).toHaveCount(2);
+  await page.getByRole("button", { name: "返回作品" }).click();
+  await page.getByRole("button", { name: "关闭作品" }).click();
+  await expect(art).toHaveAttribute("src", /poster\?v=\d+/);
+});
+
+test("没有封面的作品可从我的发布补图，保留链接并刷新卡片", async ({ page }) => {
+  await asAuthor(page);
+  const blank = { ...film, hasPoster: false };
+  await page.route("**" + root + "?*", (route) =>
+    route.fulfill({ json: { ok: true, data: { posts: [blank], nextOffset: null } } }),
+  );
+  await page.route("**" + root + "/" + id, (route) =>
+    route.fulfill({ json: { ok: true, data: { ...blank, workflow } } }),
+  );
+  await page.route("**" + root + "/" + id + "/poster*", (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ json: { ok: true, data: film } })
+      : route.fulfill({ path: coverImage }),
+  );
+  await page.goto("/?tab=explore&feed=mine");
+  const card = page.getByRole("button", { name: "观看视频 航行" });
+  await expect(card.locator(".wc-art-placeholder")).toBeVisible();
+  await card.click();
+  const dialog = page.getByRole("dialog", { name: film.title });
+  await dialog.getByRole("button", { name: "设置封面" }).click();
+  await dialog.getByLabel("选择封面图片").setInputFiles(coverImage);
+  await dialog.getByRole("button", { name: "保存封面" }).click();
+  await expect(dialog.getByRole("button", { name: "更换封面" })).toBeVisible();
+  await dialog.getByRole("button", { name: "关闭作品" }).click();
+  await expect(card.locator("img")).toBeVisible();
+  await expect(card.locator(".wc-art-placeholder")).toHaveCount(0);
+});
+
+test("创作历史发布默认只分享成片，开启流程或更换封面后需重新确认", async ({ page }) => {
+  await asAuthor(page);
   await page.route("**/api/v1/media/" + id + "/content*", (route) =>
     route.fulfill({ path: movie, contentType: "video/mp4" }),
   );
@@ -291,9 +417,32 @@ test("创作历史发布默认只分享成片，开启流程后需重新确认",
   await expect(dialog.getByText("发布视频和流程")).toBeDisabled();
   await toggle.uncheck();
   await consent.check();
+  const picker = dialog.getByLabel("选择封面图片");
+  await picker.setInputFiles({
+    name: "broken.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("not a picture"),
+  });
+  await expect(dialog.getByRole("alert")).toContainText("图片无法读取");
+  await expect(dialog.getByText("仅发布视频")).toBeDisabled();
+  await picker.setInputFiles(coverImage);
+  const preview = dialog.getByAltText("待发布的封面");
+  await expect(preview).toBeVisible();
+  await expect(consent).not.toBeChecked();
+  await expect(dialog.getByText(/和所选封面/)).toBeVisible();
+  await consent.check();
+  await dialog.getByRole("button", { name: "返回选帧" }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(consent).not.toBeChecked();
+  await picker.setInputFiles(coverImage);
+  await expect(preview).toBeVisible();
+  const chosen = await preview.getAttribute("src");
+  await consent.check();
   const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(root));
   await dialog.getByText("仅发布视频").click();
-  expect((await request).postDataJSON()).toMatchObject({
+  const { poster, ...rest } = (await request).postDataJSON();
+  expect(!!chosen && poster === chosen).toBe(true);
+  expect(rest).toMatchObject({
     workflow: null,
     mediaId: id,
     title: film.title,

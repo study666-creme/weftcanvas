@@ -44,6 +44,7 @@ export type MediaRecord = z.infer<typeof mediaRecordSchema>;
 export type MediaEvictionItem = {
   id: string;
   objectKey: string;
+  kind: MediaKind;
 };
 
 export type CreateMediaResult =

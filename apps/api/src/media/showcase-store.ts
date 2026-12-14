@@ -31,9 +31,12 @@ type AssetLocation = {
   size: number;
   projectId: string | null;
 };
+// The storage key is resolved from the locked publication, never from the request.
+type WriteCover = (sourceObjectKey: string) => Promise<void>;
 export interface ShowcaseStore {
   lookupAsset(id: string, revision: string, key: string): Promise<AssetLocation | null>;
-  publish(value: Publication): Promise<VideoPost | null>;
+  publish(value: Publication, writeCover?: WriteCover): Promise<VideoPost | null>;
+  updatePoster(ownerId: string, id: string, writeCover: WriteCover): Promise<VideoPost | null>;
   list(input: VideoListing): Promise<VideoPostPage>;
   read(id: string): Promise<VideoPostDetail | null>;
   lookup(id: string): Promise<{ mediaId: string; hasPoster: boolean; size: number } | null>;
@@ -50,16 +53,48 @@ const readyMedia = `JOIN canvas_media m ON m.owner_id=p.owner_id AND m.id=p.medi
 export class PostgresShowcaseStore implements ShowcaseStore {
   constructor(private readonly pool: Pool) {}
 
-  async publish({
-    ownerId,
-    mediaId,
-    title,
-    author,
-    hasPoster,
-    workflow,
-    canvas,
-    updatePostId,
-  }: Publication) {
+  // Validate and lock the post before replacing any bytes. A missing, withdrawn
+  // or mismatched post must not change a different video's cover. Keep graph,
+  // title, author, source and published_at completely out of a cover edit.
+  async updatePoster(ownerId: string, id: string, writeCover: WriteCover) {
+    return this.savePost(
+      `WITH saved AS (
+        UPDATE canvas_video_posts p SET has_poster=TRUE
+        WHERE p.id=$1 AND p.owner_id=$2 RETURNING p.*
+      ) SELECT ${summary},m.object_key FROM saved p ${readyMedia}`,
+      [id, ownerId],
+      writeCover,
+    );
+  }
+
+  private async savePost(sql: string, values: unknown[], writeCover?: WriteCover) {
+    const client = await this.pool.connect();
+    try {
+      if (writeCover) await client.query("BEGIN");
+      const { rows } = await client.query(sql, values);
+      if (!rows.length) {
+        if (writeCover) await client.query("ROLLBACK");
+        return null;
+      }
+      const { object_key, ...fields } = rows[0];
+      const post = videoPostSchema.parse(fields);
+      if (writeCover) {
+        await writeCover(object_key);
+        await client.query("COMMIT");
+      }
+      return post;
+    } catch (cause) {
+      if (writeCover) await client.query("ROLLBACK").catch(() => undefined);
+      throw cause;
+    } finally {
+      client.release();
+    }
+  }
+
+  async publish(
+    { ownerId, mediaId, title, author, hasPoster, workflow, canvas, updatePostId }: Publication,
+    writeCover?: WriteCover,
+  ) {
     const stored = canvas
       ? JSON.stringify({ version: 2, legacy: workflow, ...canvas })
       : workflow
@@ -67,7 +102,7 @@ export class PostgresShowcaseStore implements ShowcaseStore {
         : null;
     // Explicit updates may never create a post, including after a concurrent withdrawal.
     if (updatePostId) {
-      const { rows } = await this.pool.query(
+      return this.savePost(
         `WITH saved AS (
           UPDATE canvas_video_posts p SET author=$5,title=$4,workflow=$7::jsonb,
             media_id=$3,has_poster=$6 OR (p.has_poster AND p.media_id=$3)
@@ -75,12 +110,12 @@ export class PostgresShowcaseStore implements ShowcaseStore {
             AND candidate.id=$3 AND candidate.owner_id=p.owner_id AND candidate.status='ready'
             AND candidate.kind='video' AND candidate.sha256=p.content_sha256
           RETURNING p.*
-        ) SELECT ${summary} FROM saved p ${readyMedia}`,
+        ) SELECT ${summary},m.object_key FROM saved p ${readyMedia}`,
         [updatePostId, ownerId, mediaId, title, author, hasPoster, stored],
+        writeCover,
       );
-      return rows.length ? videoPostSchema.parse(rows[0]) : null;
     }
-    const { rows } = await this.pool.query(
+    return this.savePost(
       `WITH saved AS (
      INSERT INTO canvas_video_posts (id,owner_id,media_id,content_sha256,title,author,has_poster,workflow)
      SELECT $1,owner_id,id,sha256,$4,$5,$6,$7::jsonb FROM canvas_media
@@ -91,10 +126,10 @@ export class PostgresShowcaseStore implements ShowcaseStore {
        has_poster=EXCLUDED.has_poster OR
          (canvas_video_posts.has_poster AND EXCLUDED.media_id=canvas_video_posts.media_id)
      RETURNING *
-   ) SELECT ${summary} FROM saved p ${readyMedia}`,
+   ) SELECT ${summary},m.object_key FROM saved p ${readyMedia}`,
       [randomUUID(), ownerId, mediaId, title, author, hasPoster, stored],
+      writeCover,
     );
-    return rows.length ? videoPostSchema.parse(rows[0]) : null;
   }
 
   async list({ ownerId, workflow, limit, offset }: VideoListing) {

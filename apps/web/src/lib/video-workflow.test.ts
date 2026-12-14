@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canvasProjectSchema,
   publishVideoSchema,
+  updateVideoPosterSchema,
   videoWorkflowSchema,
 } from "@weftcanvas/contracts";
 import { createCanvasNode } from "./node-factory";
@@ -40,6 +41,19 @@ function source() {
 }
 
 describe("sharing a finished video", () => {
+  it("allows only a single bounded JPEG in a cover update", () => {
+    const poster = "data:image/jpeg;base64,AAAA";
+    expect(updateVideoPosterSchema.safeParse({ poster }).success).toBe(true);
+    for (const body of [
+      {},
+      { poster: "https://example.org/poster.jpg" },
+      { poster: "data:image/png;base64,AAAA" },
+      { poster: poster + "A".repeat(200000) },
+      { poster, mediaId: "other" },
+      { poster, canvas: {} },
+    ])
+      expect(updateVideoPosterSchema.safeParse(body).success).toBe(false);
+  });
   it("keeps full layout and detached branches on explicit canvas sharing, excluding private locators and job data", () => {
     const s = source();
     s.video.data.media = {

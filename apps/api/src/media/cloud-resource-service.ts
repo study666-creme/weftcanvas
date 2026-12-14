@@ -1,7 +1,7 @@
 import type { CloudResource, CloudResourceUsage } from "@weftcanvas/contracts";
 
 import type { CloudResourceStore, OwnedCloudMedia } from "./cloud-resource-store.js";
-import { thumbObjectKey } from "./service.js";
+import { mediaObjectKeys } from "./service.js";
 import type { MediaEvictionItem, MediaObjectStore, MediaRecord } from "./types.js";
 
 export type CloudResourceSkippedReason = "referenced" | "active" | "missing";
@@ -106,10 +106,9 @@ export class CloudResourceService {
   private async releaseObjects(evicted: readonly MediaEvictionItem[]) {
     // 数据库记录已删；对象删除尽力而为，失败不影响配额回收。
     await Promise.all(
-      evicted.flatMap((item) => [
-        this.objects.remove(item.objectKey).catch(() => undefined),
-        this.objects.remove(thumbObjectKey(item.objectKey)).catch(() => undefined),
-      ]),
+      evicted
+        .flatMap(mediaObjectKeys)
+        .map((key) => this.objects.remove(key).catch(() => undefined)),
     );
   }
 }

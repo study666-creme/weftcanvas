@@ -1,0 +1,125 @@
+.wc-cover-stage {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  background: #0b0c12;
+  color: white;
+}
+.wc-cover-view {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+.wc-cover-view > :is(video, img) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.wc-cover-view:has(> img) > video {
+  visibility: hidden;
+}
+.wc-cover-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  background: #191a21;
+  color: #f5f6fa;
+  border-top: 1px solid #ffffff19;
+}
+.wc-cover-copy {
+  display: grid;
+  gap: 3px;
+}
+.wc-cover-copy strong {
+  font-size: 13px;
+  font-weight: 580;
+}
+.wc-cover-copy span {
+  font-size: 11.5px;
+  color: #bdc0ca;
+}
+.wc-cover-tools .wc-cover-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wc-cover-tools .wc-cover-buttons button {
+  background: #ffffff10;
+  color: #f6f7fa;
+  font: 540 13px/1.3 var(--wc-font-sans);
+  cursor: pointer;
+  border: 1px solid #ffffff18;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 12px;
+  gap: 6px;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.wc-cover-tools .wc-cover-buttons button.is-upload {
+  color: #16171b;
+  background: #f2f3f7;
+}
+.wc-cover-tools .wc-cover-buttons button:hover:not(:disabled) {
+  background: #ffffff20;
+}
+.wc-cover-tools .wc-cover-buttons button.is-upload:hover:not(:disabled) {
+  background: white;
+}
+.wc-cover-tools .wc-cover-buttons button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+.wc-cover-tools .wc-cover-buttons button:focus-visible {
+  outline: 2px solid #bcb7ff;
+  outline-offset: 3px;
+}
+.wc-cover-buttons svg {
+  width: 16px;
+  height: 16px;
+}
+.wc-cover-stage .wc-cover-tools [role="alert"] {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #ffabb2;
+  margin: 0;
+}
+.wc-cover-tools [role="alert"] button {
+  color: inherit;
+  border: 0;
+  background: transparent;
+  text-decoration: underline;
+  cursor: pointer;
+  margin-left: 8px;
+}
+@media (max-width: 560px) {
+  .wc-cover-tools {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .wc-cover-copy {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .wc-cover-buttons {
+    flex: 1 0 100%;
+  }
+  .wc-cover-buttons button {
+    flex: 1;
+  }
+}

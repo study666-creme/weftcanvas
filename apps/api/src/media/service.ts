@@ -40,6 +40,18 @@ const THUMB_MAX_BYTES = 8 * 1024 * 1024;
 export function thumbObjectKey(objectKey: string) {
   return `${objectKey}-thumb`;
 }
+
+// A public cover must not replace the frame used when this video appears
+// as a shot in another author's (or the same author's) published graph.
+function coverObjectKey(objectKey: string) {
+  return `${objectKey}-cover`;
+}
+
+export function mediaObjectKeys(item: Pick<MediaEvictionItem, "objectKey" | "kind">) {
+  const keys = [item.objectKey, thumbObjectKey(item.objectKey)];
+  if (item.kind === "video") keys.push(coverObjectKey(item.objectKey));
+  return keys;
+}
 const ACCEPTED_MIME_TYPES: Record<MediaKind, ReadonlySet<string>> = {
   image: new Set([
     "image/avif",
@@ -523,38 +535,66 @@ export class MediaService {
     });
   }
 
-  /** A cover is a derived object of its video. Use the same lifecycle as image
-   * thumbnails so quota eviction and media deletion remove it, too. */
-  async saveVideoPoster(ownerId: string, mediaId: string, jpeg: Buffer, projectId?: string) {
-    const video = await this.requireOwned(ownerId, mediaId, projectId);
-    if (video.kind !== "video" || video.status !== "ready")
-      throw new MediaServiceError("VIDEO_NOT_READY", "请选择已完成的视频", 409);
+  private async cleanPoster(jpeg: Buffer, edge: number) {
     const sharp = (await import("sharp")).default;
-    let safe: Buffer;
     try {
       if (!jpeg.subarray(0, 3).equals(Buffer.from([255, 216, 255]))) throw new Error();
-      safe = await sharp(jpeg, { limitInputPixels: 2_000_000, failOn: "error" })
+      return await sharp(jpeg, { limitInputPixels: 2_000_000, failOn: "error" })
         .rotate()
-        .resize(720, 720, { fit: "inside", withoutEnlargement: true })
-        .jpeg({ quality: 82 })
+        .resize(edge, edge, { fit: "inside", withoutEnlargement: true })
+        .jpeg({ quality: edge > 720 ? 88 : 82 })
         .toBuffer();
     } catch {
-      throw new MediaServiceError("INVALID_VIDEO_POSTER", "视频封面无效", 400);
+      throw new MediaServiceError("INVALID_VIDEO_POSTER", "视频封面无效，请重新选择图片", 400);
     }
-    await this.objects.write(thumbObjectKey(video.objectKey), bufferToAsyncIterable(safe), {
+  }
+
+  private async writePoster(key: string, safe: Buffer) {
+    await this.objects.write(key, bufferToAsyncIterable(safe), {
       expectedSize: safe.byteLength,
       maxBytes: THUMB_MAX_BYTES,
       contentType: "image/jpeg",
     });
   }
 
-  /** The route must resolve a live publication before asking for this derivative. */
-  async openPublishedPoster(mediaId: string): Promise<PublicMediaContent> {
+  // Decode before taking a database lock. Only the store may supply the
+  // authorized source key, once it has matched the owner and live publication.
+  async prepareVideoCover(jpeg: Buffer) {
+    const safe = await this.cleanPoster(jpeg, 1200);
+    return (key: string) => this.writePoster(coverObjectKey(key), safe);
+  }
+
+  async saveVideoPoster(ownerId: string, mediaId: string, jpeg: Buffer, projectId?: string) {
+    const video = await this.requireOwned(ownerId, mediaId, projectId);
+    if (video.kind !== "video" || video.status !== "ready")
+      throw new MediaServiceError("VIDEO_NOT_READY", "请选择已完成的视频", 409);
+    await this.writePoster(thumbObjectKey(video.objectKey), await this.cleanPoster(jpeg, 720));
+  }
+
+  /** Resolve a live post or its published asset first. Old covers shared the
+   * thumbnail key. Never expose a replacement cover through a shot URL. */
+  async openPublishedPoster(mediaId: string, shot = false): Promise<PublicMediaContent> {
     const video = await this.requireSignedMedia(mediaId, "video");
-    return {
-      media: { ...toPublicMedia(video), mimeType: "image/jpeg" },
-      object: await this.objects.open(thumbObjectKey(video.objectKey)),
-    };
+    const media = { ...toPublicMedia(video), mimeType: "image/jpeg" };
+    if (!shot) {
+      try {
+        return { media, object: await this.objects.open(coverObjectKey(video.objectKey)) };
+      } catch (error) {
+        const cause = error as {
+          code?: string;
+          name?: string;
+          $metadata?: { httpStatusCode?: number };
+        };
+        if (
+          cause?.code !== "ENOENT" &&
+          cause?.name !== "NoSuchKey" &&
+          cause?.name !== "NotFound" &&
+          cause?.$metadata?.httpStatusCode !== 404
+        )
+          throw error;
+      }
+    }
+    return { media, object: await this.objects.open(thumbObjectKey(video.objectKey)) };
   }
 
   async openForSignedDelivery(
@@ -963,9 +1003,10 @@ export class MediaService {
   }
 
   /** 删除主对象时一并清理缩略图派生对象；两步都尽力而为。 */
-  private async removeMediaObjects(item: { objectKey: string }) {
-    await this.objects.remove(item.objectKey).catch(() => undefined);
-    await this.objects.remove(thumbObjectKey(item.objectKey)).catch(() => undefined);
+  private async removeMediaObjects(item: MediaEvictionItem) {
+    await Promise.all(
+      mediaObjectKeys(item).map((key) => this.objects.remove(key).catch(() => undefined)),
+    );
   }
 
   private async fail(media: MediaRecord, code: string, message: string) {

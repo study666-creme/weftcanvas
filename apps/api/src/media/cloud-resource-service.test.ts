@@ -46,7 +46,7 @@ class MemoryCloudResourceStore implements CloudResourceStore {
         item.projectIds.length > 0
       )
         return true;
-      removed.push({ id: item.media.id, objectKey: item.media.objectKey });
+      removed.push({ id: item.media.id, objectKey: item.media.objectKey, kind: item.media.kind });
       return false;
     });
     return removed;

@@ -1,25 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
-const urls = ["wave", "nocturne", "facade", "interior", "poppies"].map(
-  (name) => "/inspiration/" + name + ".webp",
-);
-const picture = {
-  id: "mid",
-  title: "海面",
-  authorName: "晨星",
-  imageUrl: urls[0],
-  imageUrls: urls,
-  featured: true,
-};
-const single = {
-  id: "single",
-  title: "高原",
-  imageUrl: "/inspiration/clouds.webp",
-  authorName: "远山",
-  prompt: "山顶有一座孤独的白色灯塔，夜空中有流星。",
-  featured: true,
-};
 const id = "44444444-4444-4444-8444-444444444444";
 const revision = "55555555-5555-4555-8555-555555555555";
 const root = "/api/v1/showcase/videos/" + id;
@@ -90,20 +71,6 @@ const canvas = {
   ],
 };
 
-async function feed(
-  page: Page,
-  getPage: (offset: number) => { posts: unknown[]; hasMore?: boolean },
-) {
-  await page.route("**/api/v1/community/feed?*", (route) => {
-    const offset = Number(new URL(route.request().url()).searchParams.get("offset"));
-    return route.fulfill({
-      json: {
-        ok: true,
-        data: { limit: 60, offset, nextOffset: offset + 60, hasMore: false, ...getPage(offset) },
-      },
-    });
-  });
-}
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/v1/showcase/videos?*", (r) =>
     r.fulfill({ json: { ok: true, data: { posts: [film], nextOffset: null } } }),
@@ -121,106 +88,11 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test("无提示词的公开组图也可分享当前原图，访客关闭后直接看到推荐", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-write", "clipboard-read"]);
-  await feed(page, () => ({ posts: [picture, single] }));
-  await page.goto("/?tab=explore&feed=images&unrelated=ignore#local");
-  await page.getByRole("button", { name: "查看社区作品 海面" }).click();
-  const dialog = page.getByRole("dialog", { name: "海面" });
-  await dialog.getByLabel("查看第 5 张").click();
-  await expect(dialog.getByText("复制提示词")).toHaveCount(0);
-  const copy = dialog.getByRole("button", { name: "复制作品链接" });
-  await copy.click();
-  await expect(copy).toContainText("链接已复制");
-  const url = await page.evaluate(() => navigator.clipboard.readText());
-  expect(url).toBe(new URL("/?tab=explore&picture=mid&frame=5", page.url()).href);
-  await page.goto(url);
-  await expect(page.locator("dialog[open]")).toHaveCount(1);
-  await expect(dialog.locator(".wc-picture-view img")).toHaveAttribute("src", urls[4]!);
-  await expect(dialog).toContainText("5 / 5");
-  await page.keyboard.press("ArrowRight");
-  await expect(dialog).toContainText("1 / 5");
-  await copy.click();
-  await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toBe(new URL("/?tab=explore&picture=mid", page.url()).href);
-  await dialog.getByRole("button", { name: "关闭作品" }).click();
-  await expect(page).toHaveURL(/\?tab=explore$/);
-  await expect(page.getByRole("button", { name: "推荐", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect(page.getByRole("button", { name: "查看社区作品 高原" })).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole("button", { name: "查看社区作品 高原" })).toBeVisible();
-  await expect(dialog).toHaveCount(0);
-});
-
-test("翻页后仍能按公开编号打开未推荐的组图，剪贴板被禁用时可手动复制", async ({ page }) => {
-  const offsets: number[] = [];
-  await feed(page, (offset) => {
-    offsets.push(offset);
-    return offset === 0
-      ? { posts: [single], hasMore: true }
-      : offset === 60
-        ? {
-            posts: [
-              {
-                ...picture,
-                featured: false,
-                skipRecommendation: true,
-                album: { version: 1, offset: 60, published: true },
-              },
-            ],
-          }
-        : { posts: [] };
-  });
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", { value: undefined });
-    Object.defineProperty(navigator, "share", { value: () => Promise.resolve() });
-    Object.defineProperty(navigator, "canShare", {
-      value: () => {
-        throw new Error("unsupported");
-      },
-    });
-  });
-  await page.setViewportSize({ width: 360, height: 760 });
-  await page.goto("/?tab=explore&picture=mid&frame=3&page=120");
-  const dialog = page.getByRole("dialog", { name: "海面" });
-  await expect(dialog.locator(".wc-picture-view img")).toHaveAttribute("src", urls[2]!);
-  expect(offsets.sort((a, b) => a - b)).toEqual([0, 60, 120]);
-  await dialog.getByRole("button", { name: "复制作品链接" }).click();
-  const manual = dialog.getByRole("textbox", { name: "手动复制作品链接" });
-  await expect(manual).toHaveValue(
-    new URL("/?tab=explore&picture=mid&frame=3&page=60", page.url()).href,
-  );
-  await expect(manual).toBeInViewport({ ratio: 1 });
-  await dialog.getByRole("button", { name: "关闭链接" }).click();
-  await expect(manual).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(/\?tab=explore$/);
-  await expect(page.getByRole("button", { name: "查看社区作品 海面" })).toHaveCount(0);
-});
-
-test("撤回图片不误开相邻帖子，重试可以找到恢复的单图", async ({ page }) => {
-  let found = false;
-  await feed(page, () => ({ posts: found ? [single] : [picture] }));
-  await page.goto("/?tab=explore&picture=single&frame=4");
-  await expect(page.getByRole("alert")).toContainText("作品已撤回");
-  await expect(page.getByRole("dialog").locator("img")).toHaveCount(0);
-  found = true;
-  await page.getByRole("dialog").getByRole("button", { name: "重试" }).click();
-  await expect(
-    page.getByRole("dialog", { name: "高原" }).locator(".wc-picture-view img"),
-  ).toHaveAttribute("src", single.imageUrl);
-});
-
 test("公开画布与成片各有直达链接，访客沿真实输入查看，退出流程保留作品入口", async ({
   page,
   context,
 }) => {
   await context.grantPermissions(["clipboard-write", "clipboard-read"]);
-  await feed(page, () => ({ posts: [single] }));
   const plays: string[] = [];
   page.on("request", (req) => {
     if (req.url().endsWith("/content") || req.url().endsWith("/a1")) plays.push(req.url());
@@ -257,7 +129,12 @@ test("公开画布与成片各有直达链接，访客沿真实输入查看，�
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toBe(new URL(entry, href).href);
   await page.getByRole("button", { name: "关闭作品" }).click();
-  await expect(page.getByRole("button", { name: "查看社区作品 高原" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "推荐", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByRole("button", { name: "观看视频 河流" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看创作流程 河流" })).toBeVisible();
   await expect(page).toHaveURL(/\?tab=explore$/);
 });
 
@@ -267,7 +144,6 @@ test("原画布在矮屏与手机上查看长提示词，定位栏不会遮住�
 }, info) => {
   await context.grantPermissions(["clipboard-write", "clipboard-read"]);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await feed(page, () => ({ posts: [single] }));
   const text = "沿河谷向前推进，河面倒映薄雾中的明月。".repeat(40);
   const original = {
     ...canvas,
@@ -336,7 +212,6 @@ test("原画布在矮屏与手机上查看长提示词，定位栏不会遮住�
 });
 
 test("分享后作者撤下流程只保留成片，访客不再看到复刻入口", async ({ page }) => {
-  await feed(page, () => ({ posts: [single] }));
   await page.route("**" + root, (r) =>
     r.fulfill({ json: { ok: true, data: { ...film, hasWorkflow: false, workflow: null } } }),
   );

@@ -243,6 +243,15 @@ export type PublicCanvas = z.infer<typeof publicCanvasSchema>;
 export type PublicCanvasNode = PublicCanvasGraph["nodes"][number];
 export type CanvasSubmission = z.infer<typeof canvasSubmissionSchema>;
 
+// Both a chosen frame and an uploaded image travel as one bounded JPEG.
+// Never accept an external URL, a storage key, or a workflow on a cover edit.
+export const videoPosterMaxLength = 200_000;
+const videoPosterSchema = z
+  .string()
+  .max(videoPosterMaxLength)
+  .regex(/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/);
+export const updateVideoPosterSchema = z.object({ poster: videoPosterSchema }).strict();
+
 export const publishVideoSchema = z
   .object({
     title: z.string().trim().min(1).max(72),
@@ -250,12 +259,7 @@ export const publishVideoSchema = z
     updatePostId: z.string().uuid().optional(),
     canvas: canvasSubmissionSchema.optional(),
     projectId: mediaProjectIdSchema.optional(),
-    // Poster is one frame, re-encoded by the server. It is never a remote URL.
-    poster: z
-      .string()
-      .max(200_000)
-      .regex(/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/)
-      .optional(),
+    poster: videoPosterSchema.optional(),
     workflow: videoWorkflowSchema.nullable().default(null),
   })
   .strict();

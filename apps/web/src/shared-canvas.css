@@ -47,9 +47,6 @@ dialog.wc-screening:has(.is-original) {
   min-height: 0;
   height: 100%;
 }
-.is-original > .wc-screen-stage {
-  display: none;
-}
 .wc-app--entry-idle .wc-original.wc-workspace {
   opacity: 1;
   transform: none;
@@ -109,13 +106,10 @@ dialog.wc-screening:has(.is-original) {
 /* The editor anchors to its node. In the public viewer the navigation and
    copy bars occupy the corners as well; keep the inspector between them. */
 .wc-original-inspector:not(.wc-node-prompt-shell--expanded) {
+  width: min(820px, calc(100vw - 32px));
   transform: translate3d(
-    var(--wc-node-overlay-x),
-    clamp(
-      var(--reader-gutter),
-      var(--wc-node-overlay-y),
-      calc(100dvh - var(--reader-gutter) - 100%)
-    ),
+    clamp(16px, calc(var(--reader-center) - 50%), calc(100vw - 16px - 100%)),
+    clamp(var(--reader-gutter), var(--reader-below), calc(100dvh - var(--reader-gutter) - 100%)),
     0
   );
 }

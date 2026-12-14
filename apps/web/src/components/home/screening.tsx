@@ -1,12 +1,19 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Clapperboard, Info, RotateCw, Workflow } from "lucide-react";
+import { Clapperboard, ImagePlus, Info, RotateCw, Workflow } from "lucide-react";
 import type { VideoPostDetail } from "@weftcanvas/contracts";
-import { getVideoPost, videoContentUrl, videoPosterUrl, withdrawVideo } from "../../lib/api-client";
+import {
+  getVideoPost,
+  updateVideoPoster,
+  videoContentUrl,
+  videoPosterUrl,
+  withdrawVideo,
+} from "../../lib/api-client";
 import { prefersInstantMotion } from "../../lib/motion-preference";
 import type { GalleryActions } from "./home-inspiration";
 import { ShareLink } from "../share-link";
 import { videoWorkUrl } from "../../lib/work-share";
 import { ArtworkDialog } from "./artwork-dialog";
+import { CoverTools, useVideoCover } from "../video-cover";
 
 const SharedCanvas = lazy(() => import("./shared-canvas"));
 const WorkflowCanvas = lazy(() => import("./workflow-canvas"));
@@ -15,6 +22,8 @@ type Props = GalleryActions & {
   videoId: string;
   initialFlow?: boolean;
   mine: boolean;
+  posterRevision?: number;
+  onCoverSaved: (id: string) => void;
   onChanged: () => void;
   onClose: () => void;
 };
@@ -23,6 +32,8 @@ export default function Screening({
   videoId,
   initialFlow = false,
   mine,
+  posterRevision,
+  onCoverSaved,
   onFill,
   onClose,
   onChanged,
@@ -40,7 +51,42 @@ export default function Screening({
   const [feedback, setFeedback] = useState("");
   const title = detail?.title ?? "视频作品";
   const film = videoContentUrl(videoId);
-  const poster = detail?.hasPoster ? videoPosterUrl(detail.id) : undefined;
+  const poster = detail?.hasPoster ? videoPosterUrl(detail.id, posterRevision) : undefined;
+  const [editingCover, setEditingCover] = useState(false);
+  const [coverError, setCoverError] = useState("");
+  const cover = useVideoCover(player, () => setCoverError(""));
+  const edit = (active: boolean) => {
+    player.current?.pause();
+    cover.reset();
+    setEditingCover(active);
+    setFeedback("");
+    setConfirm(null);
+  };
+  const saveCover = async () => {
+    if (
+      !mine ||
+      !editingCover ||
+      !detail ||
+      busy ||
+      !cover.selection ||
+      cover.reading ||
+      cover.error
+    )
+      return;
+    setBusy(true);
+    setCoverError("");
+    try {
+      const updated = await updateVideoPoster(detail.id, cover.selection.jpeg);
+      setDetail({ ...detail, hasPoster: updated.hasPoster });
+      onCoverSaved(detail.id);
+      edit(false);
+      setFeedback("封面已更新，原作品链接不变");
+    } catch (cause) {
+      setCoverError(cause instanceof Error ? cause.message : "更换封面失败，请重试");
+    } finally {
+      setBusy(false);
+    }
+  };
   const workflow = detail?.workflow;
   const canvas = detail?.canvas;
   const graph = canvas ?? workflow;
@@ -106,7 +152,7 @@ export default function Screening({
       busy={busy}
       onClose={onClose}
       onBack={flow ? () => showFlow(false) : undefined}
-      onCancel={confirm ? () => setConfirm(null) : undefined}
+      onCancel={editingCover ? () => edit(false) : confirm ? () => setConfirm(null) : undefined}
     >
       {error ? (
         <div className="wc-screen-state" role="alert">
@@ -125,30 +171,69 @@ export default function Screening({
         <div
           className={"wc-screen-body" + (flow ? (canvas ? " is-original" : " is-comparing") : "")}
         >
-          <div className="wc-screen-stage">
-            {!loadedFilm && flow && canvas ? null : broken ? (
-              <div className="wc-screen-state" role="alert">
-                <Clapperboard />
-                无法载入作品
-                <button type="button" className="wc-home-button" onClick={() => setBroken(false)}>
-                  重新加载
+          <div
+            className="wc-screen-stage wc-cover-stage"
+            {...cover.dropHandlers(!editingCover || busy)}
+          >
+            <div className="wc-cover-view">
+              {!loadedFilm && flow && canvas ? null : broken ? (
+                <div className="wc-screen-state" role="alert">
+                  <Clapperboard />
+                  无法载入作品
+                  <button type="button" className="wc-home-button" onClick={() => setBroken(false)}>
+                    重新加载
+                  </button>
+                </div>
+              ) : (
+                <video
+                  ref={player}
+                  aria-label={title}
+                  poster={poster}
+                  src={film}
+                  autoPlay={!initialFlow && !editingCover && !prefersInstantMotion()}
+                  preload={initialFlow && flow ? "none" : "metadata"}
+                  controls
+                  playsInline
+                  onError={() => setBroken(true)}
+                />
+              )}
+              {editingCover && cover.selection && (
+                <img src={cover.selection.jpeg} alt="新封面预览" />
+              )}
+            </div>
+            {editingCover && <CoverTools cover={cover} disabled={busy} />}
+          </div>
+          {editingCover ? (
+            <aside className="wc-screen-info wc-cover-editor">
+              <div className="wc-screen-description">
+                <small>作品封面</small>
+                <h2>{title}</h2>
+                {poster && <img className="wc-cover-existing" src={poster} alt="当前公开封面" />}
+                <p>{poster ? "当前公开封面" : "暂无封面"}</p>
+                <p>拖入或上传图片，也可以暂停视频选取一帧。推荐 16:9 横图。</p>
+              </div>
+              <div className="wc-screen-actions">
+                <p>请确认你有权公开这张封面。保存后，视频、链接和创作流程不变。</p>
+                {coverError && <p role="alert">{coverError}</p>}
+                <button
+                  type="button"
+                  className="wc-home-button is-primary"
+                  disabled={busy || cover.reading || !cover.selection || !!cover.error}
+                  onClick={() => void saveCover()}
+                >
+                  {busy ? "正在保存…" : "保存封面"}
+                </button>
+                <button
+                  type="button"
+                  className="wc-home-button"
+                  disabled={busy}
+                  onClick={() => edit(false)}
+                >
+                  取消
                 </button>
               </div>
-            ) : (
-              <video
-                ref={player}
-                aria-label={title}
-                poster={poster}
-                src={film}
-                autoPlay={!initialFlow && !prefersInstantMotion()}
-                preload={initialFlow && flow ? "none" : "metadata"}
-                controls
-                playsInline
-                onError={() => setBroken(true)}
-              />
-            )}
-          </div>
-          {flow && canvas ? (
+            </aside>
+          ) : flow && canvas ? (
             <Suspense
               fallback={
                 <div role="status" className="wc-screen-state">
@@ -272,16 +357,22 @@ export default function Screening({
                     )}
                     <ShareLink href={link} title={title} />
                     {mine && (
-                      <div className="wc-screen-manage">
-                        {graph && (
-                          <button type="button" onClick={() => setConfirm("workflow")}>
-                            停止公开流程
-                          </button>
-                        )}
-                        <button type="button" onClick={() => setConfirm("video")}>
-                          撤回作品
+                      <>
+                        <button type="button" className="wc-home-button" onClick={() => edit(true)}>
+                          <ImagePlus />
+                          {poster ? "更换封面" : "设置封面"}
                         </button>
-                      </div>
+                        <div className="wc-screen-manage">
+                          {graph && (
+                            <button type="button" onClick={() => setConfirm("workflow")}>
+                              停止公开流程
+                            </button>
+                          )}
+                          <button type="button" onClick={() => setConfirm("video")}>
+                            撤回作品
+                          </button>
+                        </div>
+                      </>
                     )}
                   </>
                 )}

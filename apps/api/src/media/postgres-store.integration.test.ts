@@ -71,7 +71,14 @@ describe.skipIf(!databaseUrl)("PostgreSQL media metadata store", { timeout: 120_
     );
     const outsider = randomUUID();
     expect(await posts.publish({ ...publication, ownerId: outsider })).toBeNull();
-    const film = (await posts.publish(publication))!;
+    const writes: string[] = [];
+    const writeCover = async (key: string) => {
+      writes.push(key);
+    };
+    const film = (await posts.publish(publication, writeCover))!;
+    expect(writes).toEqual([record.objectKey]);
+    expect(film).not.toHaveProperty("object_key");
+    writes.length = 0;
     expect(film).toMatchObject({
       title: "黄昏",
       hasWorkflow: false,
@@ -106,11 +113,23 @@ describe.skipIf(!databaseUrl)("PostgreSQL media metadata store", { timeout: 120_
     expect((await posts.list({ ...page, ownerId: outsider })).posts).toHaveLength(0);
     expect(await posts.remove(outsider, film.id, false)).toBe(false);
     expect(await posts.remove(outsider, film.id, true)).toBe(false);
+    const before = await posts.read(film.id);
+    expect(await posts.updatePoster(outsider, film.id, writeCover)).toBeNull();
+    expect(await posts.updatePoster(USER_ID, randomUUID(), writeCover)).toBeNull();
+    expect(
+      await posts.publish({ ...publication, updatePostId: randomUUID() }, writeCover),
+    ).toBeNull();
+    expect(writes).toEqual([]);
+    expect(await posts.updatePoster(USER_ID, film.id, writeCover)).toEqual(update);
+    expect(writes).toEqual([record.objectKey]);
+    expect(await posts.read(film.id)).toEqual(before);
     expect((await posts.read(film.id))?.workflow?.nodes[0]?.prompt).toBe("天空逐渐变暗");
     expect(await posts.remove(USER_ID, film.id, true)).toBe(true);
     expect(await posts.read(film.id)).toMatchObject({ workflow: null, hasWorkflow: false });
     expect(await posts.remove(USER_ID, film.id, false)).toBe(true);
     expect(await posts.lookup(film.id)).toBeNull();
+    expect(await posts.updatePoster(USER_ID, film.id, writeCover)).toBeNull();
+    expect(writes).toHaveLength(1);
     const replacement = await posts.publish(publication);
     expect(replacement?.id).not.toBe(film.id);
     // The project synchronizer can create another record for the same bytes.
@@ -145,6 +164,17 @@ describe.skipIf(!databaseUrl)("PostgreSQL media metadata store", { timeout: 120_
     );
     const reused = await posts.publish({ ...publication, mediaId: copy.id, hasPoster: false });
     expect(reused).toMatchObject({ id: replacement!.id, hasPoster: false });
+    await expect(
+      posts.updatePoster(USER_ID, reused!.id, async () => {
+        throw new Error("storage offline");
+      }),
+    ).rejects.toThrow("storage offline");
+    expect(await posts.read(reused!.id)).toMatchObject({ hasPoster: false });
+    expect(await posts.updatePoster(USER_ID, reused!.id, writeCover)).toEqual({
+      ...reused,
+      hasPoster: true,
+    });
+    expect(writes).toEqual([record.objectKey, copy.objectKey]);
     expect((await posts.list({ ...page, workflow: false })).posts).toHaveLength(1);
     await store.deleteOwned(record.id, USER_ID);
     expect((await posts.lookup(replacement!.id))?.mediaId).toBe(copy.id);

@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
-  ArrowUpRight,
   Clapperboard,
   Heart,
   Image as ImageIcon,
@@ -84,11 +83,13 @@ function duration(ms: number | null) {
 
 function Artwork({
   card,
+  posterRevision,
   priority,
   onSelect,
   onBroken,
 }: {
   card: GalleryCard;
+  posterRevision?: number;
   priority: boolean;
   onSelect: (flow?: boolean) => void;
   onBroken: () => void;
@@ -101,8 +102,8 @@ function Artwork({
   const poster =
     card.kind === "picture"
       ? (!preferFull && card.item.previewUrl) || card.item.url
-      : card.item.hasPoster
-        ? videoPosterUrl(card.item.id)
+      : card.item.hasPoster || posterRevision
+        ? videoPosterUrl(card.item.id, posterRevision)
         : undefined;
   const src = card.kind === "film" ? videoContentUrl(card.item.id) : undefined;
   const seconds = card.kind === "film" ? duration(card.item.durationMs) : "";
@@ -169,12 +170,6 @@ function Artwork({
             onPlaying={(event) => event.currentTarget.classList.add("is-playing")}
           />
         )}
-        {src && (
-          <span className="wc-art-play">
-            <Play fill="currentColor" />
-            {seconds}
-          </span>
-        )}
         {card.kind === "picture" && card.item.featured && <span className="wc-art-play">精选</span>}
         {card.kind === "picture" && (card.item.frameCount > 1 || !!card.item.referenceCount) && (
           <span className="wc-art-flow">
@@ -192,8 +187,14 @@ function Artwork({
           </span>
         )}
         <span className="wc-art-caption">
-          <strong>{card.item.title}</strong>
+          <strong title={card.item.title}>{card.item.title}</strong>
           <span>
+            {src && (
+              <small className="wc-art-runtime">
+                <Play fill="currentColor" />
+                {seconds}
+              </small>
+            )}
             {credit}
             {card.kind === "picture" && (
               <small>
@@ -202,9 +203,6 @@ function Artwork({
               </small>
             )}
           </span>
-        </span>
-        <span className="wc-art-open" aria-hidden="true">
-          <ArrowUpRight />
         </span>
       </button>
       {card.kind === "film" && card.item.hasWorkflow && (
@@ -255,6 +253,7 @@ function FeedBody({
   const signedIn = useIdentityStore((state) => Boolean(state.session));
   const openAccount = useIdentityStore((state) => state.openDialog);
   const [limit, setLimit] = useState(full ? 20 : 10);
+  const [covers, setCovers] = useState<Record<string, number>>({});
   const pictureFeed = useGalleryPictures(
     images ? order : "recommended",
     discover ? limit * 2 : limit,
@@ -331,11 +330,12 @@ function FeedBody({
   return (
     <>
       {cards.length > 0 && (
-        <div className="wc-art-grid" key={sequence}>
+        <div className="wc-art-grid" data-feed={feed} key={sequence}>
           {cards.map((card, i) => (
             <Artwork
               priority={i < 6}
-              key={card.kind + card.item.id}
+              key={card.kind + card.item.id + (covers[card.item.id] ?? "")}
+              posterRevision={covers[card.item.id]}
               card={card}
               onSelect={(flow) => open(card, flow)}
               onBroken={() => pictureFeed.reject(card.item.id)}
@@ -463,7 +463,10 @@ function FeedBody({
           }
         >
           <Screening
+            key={viewer.id}
             videoId={viewer.id}
+            posterRevision={covers[viewer.id]}
+            onCoverSaved={(id) => setCovers((current) => ({ ...current, [id]: Date.now() }))}
             initialFlow={viewer.flow}
             onFill={onFill}
             onEnter={onEnter}

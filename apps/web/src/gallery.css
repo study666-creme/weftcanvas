@@ -323,8 +323,7 @@ dialog.wc-screening:has(.wc-pick-video[data-size="trio"]) {
 }
 .wc-art-caption,
 .wc-art-play,
-.wc-art-flow,
-.wc-art-open {
+.wc-art-flow {
   position: absolute;
   z-index: 1;
   display: flex;
@@ -353,24 +352,6 @@ dialog.wc-screening:has(.wc-pick-video[data-size="trio"]) {
 .wc-art-caption svg {
   width: 12px;
   height: 12px;
-}
-.wc-art-open {
-  right: 12px;
-  bottom: 14px;
-  justify-content: center;
-  width: 29px;
-  height: 29px;
-  border-radius: 50%;
-  background: rgb(255 255 255/18%);
-  opacity: 0;
-  transform: translate(-3px, 5px);
-  transition:
-    transform 0.22s var(--home-ease),
-    opacity 0.2s;
-}
-.wc-art-open svg {
-  width: 17px;
-  height: 17px;
 }
 .wc-art-caption {
   bottom: 13px;
@@ -432,13 +413,6 @@ dialog.wc-screening:has(.wc-pick-video[data-size="trio"]) {
   }
   .wc-artwork:is(:hover, :focus-within) .wc-art-caption {
     transform: translateY(-2px);
-  }
-  .wc-artwork:not([data-kind="picture"]):is(:hover, :focus-within) .wc-art-open {
-    opacity: 1;
-    transform: none;
-  }
-  .wc-artwork:not([data-kind="picture"]):is(:hover, :focus-within) .wc-art-caption {
-    right: 48px;
   }
   .wc-art-grid .wc-artwork:active {
     transform: scale(0.984);
@@ -531,4 +505,99 @@ dialog.wc-screening:has(.wc-pick-video[data-size="trio"]) {
 .wc-gallery-wait svg {
   width: 16px;
   height: 16px;
+}
+
+/* A poster is designed to its edges. Keep the image, title and workflow
+   action in separate spaces, including in the mixed masonry feed. */
+.wc-art-grid:is([data-feed="videos"], [data-feed="mine"]) {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 294px), 1fr));
+  grid-auto-rows: auto;
+}
+.wc-art-grid:is([data-feed="videos"], [data-feed="mine"]) .wc-artwork[data-kind="film"] {
+  grid-row: auto;
+}
+.wc-artwork[data-kind="film"] {
+  --art-footer: 66px;
+}
+.wc-art-grid .wc-artwork[data-kind="film"] {
+  background: var(--home-panel);
+  box-shadow: inset 0 0 0 1px var(--home-line);
+}
+.wc-artwork[data-kind="film"]:after {
+  display: none;
+}
+.wc-artwork[data-kind="film"] .wc-art-select {
+  color: var(--home-text);
+}
+.wc-artwork[data-kind="film"] .wc-art-placeholder {
+  color: #eeeef6;
+}
+.wc-art-grid:not([data-feed="discover"]) .wc-artwork[data-kind="film"] .wc-art-select {
+  position: relative;
+  height: auto;
+  padding-bottom: var(--art-footer);
+}
+.wc-art-grid:not([data-feed="discover"]) .wc-artwork[data-kind="film"] .wc-art-select:before {
+  display: block;
+  aspect-ratio: 16 / 9;
+  content: "";
+}
+.wc-artwork[data-kind="film"] .wc-art-select > :is(img, video, .wc-art-placeholder) {
+  height: calc(100% - var(--art-footer));
+  object-fit: contain;
+  background-color: #0b0c12;
+  transform: none;
+}
+.wc-artwork[data-kind="film"] .wc-art-caption {
+  bottom: 0;
+  height: var(--art-footer);
+  left: 14px;
+  right: 14px;
+  justify-content: center;
+  text-shadow: none;
+  transform: none;
+}
+.wc-artwork[data-kind="film"] .wc-art-caption > span {
+  color: var(--home-muted);
+}
+.wc-artwork[data-kind="film"]:has(button.wc-art-flow) .wc-art-caption > span {
+  padding-right: 76px;
+}
+.wc-artwork[data-kind="film"] .wc-art-caption .wc-art-runtime {
+  float: left;
+  gap: 4px;
+  margin-right: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.wc-artwork[data-kind="film"] button.wc-art-flow {
+  top: auto;
+  bottom: 8px;
+  right: 8px;
+  padding: 4px 6px;
+  background: none;
+  color: var(--home-brand);
+  border: 0;
+  font-weight: 550;
+}
+.wc-artwork[data-kind="film"] button.wc-art-flow:is(:hover, :focus-visible) {
+  background: var(--home-brand-soft);
+}
+@container (max-width: 610px) {
+  .wc-art-grid[data-feed="discover"] {
+    grid-auto-flow: dense;
+  }
+  .wc-art-grid[data-feed="discover"] .wc-artwork[data-kind="film"] {
+    grid-column: span 2;
+    grid-row: span 15;
+  }
+}
+@container (min-width: 460px) and (max-width: 610px) {
+  .wc-art-grid[data-feed="discover"] .wc-artwork[data-kind="film"] {
+    grid-row: span 14;
+  }
+}
+@container (min-width: 1170px) {
+  .wc-art-grid[data-feed="discover"] .wc-artwork[data-kind="film"] {
+    grid-row: span 8;
+  }
 }

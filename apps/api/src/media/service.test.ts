@@ -435,6 +435,70 @@ describe("media upload service", () => {
     await vi.waitFor(() => expect(objects.keys()).toContain(`${baseKey}-thumb`));
   });
 
+  it("falls back to legacy frames, keeps cover art out of shots and deletes both derivatives", async () => {
+    const metadata = new MemoryMetadataStore();
+    const objects = new MultiKeyObjectStore();
+    const service = createService(metadata, objects);
+    await service.createUpload("user-1", {
+      ...uploadRequest(),
+      kind: "video",
+      mimeType: "video/mp4",
+    });
+    const video = metadata.records[0]!;
+    Object.assign(video, { status: "ready", size: 512, detectedMimeType: "video/mp4" });
+    const jpeg = await sharp({
+      create: { width: 1600, height: 900, channels: 3, background: "#bb9933" },
+    })
+      .jpeg()
+      .withMetadata()
+      .toBuffer();
+    async function read(shot = false) {
+      const { object, media } = await service.openPublishedPoster(MEDIA_ID, shot);
+      expect(media.mimeType).toBe("image/jpeg");
+      const bytes: Buffer[] = [];
+      for await (const chunk of object.stream) bytes.push(Buffer.from(chunk));
+      return Buffer.concat(bytes);
+    }
+    await service.saveVideoPoster("user-1", MEDIA_ID, jpeg);
+    const original = await read();
+    expect(await sharp(original).metadata()).toMatchObject({ width: 720, height: 405 });
+    const write = await service.prepareVideoCover(jpeg);
+    await write(video.objectKey);
+    const cover = await read();
+    const info = await sharp(cover).metadata();
+    expect(info).toMatchObject({ format: "jpeg", width: 1200, height: 675 });
+    expect(info.exif).toBeUndefined();
+    expect((await read(true)).equals(original)).toBe(true);
+    await service.saveVideoPoster(
+      "user-1",
+      MEDIA_ID,
+      await sharp(jpeg).resize(100).jpeg().toBuffer(),
+    );
+    expect((await read()).equals(cover)).toBe(true);
+    expect((await read(true)).equals(original)).toBe(false);
+    await service.delete("user-1", MEDIA_ID);
+    expect(objects.keys()).toEqual([]);
+  });
+
+  it("rejects invalid, mislabeled and oversized covers before writing", async () => {
+    const objects = new MultiKeyObjectStore();
+    const service = createService(new MemoryMetadataStore(), objects);
+    const image = sharp({
+      create: { width: 2000, height: 1001, channels: 3, background: "white" },
+    });
+    for (const data of [
+      Buffer.from([255, 216, 255]),
+      await image.png().toBuffer(),
+      await image.jpeg().toBuffer(),
+    ]) {
+      await expect(service.prepareVideoCover(data)).rejects.toMatchObject({
+        code: "INVALID_VIDEO_POSTER",
+        status: 400,
+      });
+    }
+    expect(objects.writeCount).toBe(0);
+  });
+
   it("refuses thumbs for non-image kinds", async () => {
     const metadata = new MemoryMetadataStore();
     const objects = new MultiKeyObjectStore();
@@ -636,7 +700,7 @@ class MultiKeyObjectStore implements MediaObjectStore {
 
   async open(key: string): Promise<MediaObjectRead> {
     const bytes = this.store.get(key);
-    if (!bytes) throw new Error("missing object");
+    if (!bytes) throw Object.assign(new Error("missing object"), { code: "ENOENT" });
     return {
       stream: Readable.from(bytes),
       totalSize: bytes.length,

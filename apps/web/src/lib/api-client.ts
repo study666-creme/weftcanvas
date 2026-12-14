@@ -1,5 +1,6 @@
 import {
   publishVideoSchema,
+  updateVideoPosterSchema,
   videoPostResponseSchema,
   videoPostPageResponseSchema,
   videoPostDetailResponseSchema,
@@ -1384,8 +1385,19 @@ export function canvasAssetUrl(id: string, revision: string, key: string, thumbn
 export function videoContentUrl(id: string) {
   return videoPostsPath + "/" + encodeURIComponent(id) + "/content";
 }
-export function videoPosterUrl(id: string) {
-  return videoPostsPath + "/" + encodeURIComponent(id) + "/poster";
+export function videoPosterUrl(id: string, revision?: number) {
+  return (
+    videoPostsPath + "/" + encodeURIComponent(id) + "/poster" + (revision ? "?v=" + revision : "")
+  );
+}
+export async function updateVideoPoster(id: string, poster: string) {
+  return (
+    await request(
+      videoPosterUrl(id),
+      videoPostResponseSchema,
+      jsonRequest("PUT", updateVideoPosterSchema.parse({ poster })),
+    )
+  ).data;
 }
 
 export async function listVideoPosts({

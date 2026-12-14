@@ -377,9 +377,10 @@ export class PostgresMediaMetadataStore implements MediaMetadataStore, CloudReso
     const candidates = await client.query<{
       id: string;
       object_key: string;
+      kind: MediaRecord["kind"];
       bytes: string | number;
     }>(
-      `SELECT id, object_key, COALESCE(size, expected_size, 0)::BIGINT AS bytes
+      `SELECT id, object_key, kind, COALESCE(size, expected_size, 0)::BIGINT AS bytes
        FROM canvas_media
        WHERE owner_id = $1 AND status = 'ready'
          AND NOT EXISTS (
@@ -393,9 +394,9 @@ export class PostgresMediaMetadataStore implements MediaMetadataStore, CloudReso
       [ownerId, MAX_EVICTION_CANDIDATES],
     );
     let freed = 0;
-    const chosen: Array<{ id: string; objectKey: string }> = [];
+    const chosen: MediaEvictionItem[] = [];
     for (const candidate of candidates.rows) {
-      chosen.push({ id: candidate.id, objectKey: candidate.object_key });
+      chosen.push({ id: candidate.id, objectKey: candidate.object_key, kind: candidate.kind });
       freed += safeBytes(candidate.bytes);
       if (freed >= neededBytes) break;
     }
@@ -568,7 +569,7 @@ export class PostgresMediaMetadataStore implements MediaMetadataStore, CloudReso
       await client.query("COMMIT");
       return result.rows.map((row) => {
         const media = parseMedia(row);
-        return { id: media.id, objectKey: media.objectKey };
+        return { id: media.id, objectKey: media.objectKey, kind: media.kind };
       });
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -781,8 +782,13 @@ async function deleteOldestMedia(
   boundOnly: boolean,
   evicted: MediaEvictionItem[],
 ): Promise<number> {
-  const candidates = await client.query<{ id: string; object_key: string; bytes: string | number }>(
-    `SELECT media.id, media.object_key, COALESCE(media.size, media.expected_size, 0)::BIGINT AS bytes
+  const candidates = await client.query<{
+    id: string;
+    object_key: string;
+    kind: MediaRecord["kind"];
+    bytes: string | number;
+  }>(
+    `SELECT media.id, media.object_key, media.kind, COALESCE(media.size, media.expected_size, 0)::BIGINT AS bytes
      FROM canvas_media AS media
      WHERE media.owner_id = $1
        AND media.status = 'ready'
@@ -808,7 +814,7 @@ async function deleteOldestMedia(
   const chosen: string[] = [];
   for (const candidate of candidates.rows) {
     chosen.push(candidate.id);
-    evicted.push({ id: candidate.id, objectKey: candidate.object_key });
+    evicted.push({ id: candidate.id, objectKey: candidate.object_key, kind: candidate.kind });
     freed += safeBytes(candidate.bytes);
     if (freed >= neededBytes) break;
   }

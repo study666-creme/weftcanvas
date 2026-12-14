@@ -50,9 +50,8 @@ export class FilesystemMediaObjectStore implements MediaObjectStore {
           true,
         );
       }
-      await unlink(target).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-      });
+      // Same-directory rename replaces an existing cover atomically: readers
+      // keep the last good file even when a replacement fails.
       await rename(temporary, target);
       return { size, sha256: hash.digest("hex") };
     } catch (error) {

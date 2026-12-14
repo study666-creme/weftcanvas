@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getCookie } from "hono/cookie";
 import {
   publishVideoSchema,
+  updateVideoPosterSchema,
   publicCanvasSchema,
   type PublicCanvas,
   videoPostResponseSchema,
@@ -24,7 +25,11 @@ type Dependencies = {
   store?: ShowcaseStore;
   media?: Pick<
     MediaService,
-    "get" | "saveVideoPoster" | "openForSignedDelivery" | "openPublishedPoster"
+    | "get"
+    | "prepareVideoCover"
+    | "saveVideoPoster"
+    | "openForSignedDelivery"
+    | "openPublishedPoster"
   > &
     Partial<Pick<MediaService, "openThumb">>;
   generation?: Pick<GenerationApi, "resolveArchivedMediaId">;
@@ -143,14 +148,9 @@ export function registerShowcaseRoutes(
       : session.user.displayName;
     if (!name?.trim())
       return errorResponse(c, 503, "AUTHOR_UNAVAILABLE", "未能确认公开昵称，请稍后再试");
-    if (value.poster) {
-      await media.saveVideoPoster(
-        ownerId,
-        mediaId,
-        Buffer.from(value.poster.split(",")[1]!, "base64"),
-        projectId,
-      );
-    }
+    const writeCover = value.poster
+      ? await media.prepareVideoCover(Buffer.from(value.poster.split(",")[1]!, "base64"))
+      : undefined;
     if (canvas && value.canvas) {
       for (const binding of value.canvas.bindings) {
         if (!binding.poster) continue;
@@ -162,16 +162,19 @@ export function registerShowcaseRoutes(
         );
       }
     }
-    const data = await store.publish({
-      ownerId,
-      mediaId,
-      title: value.title,
-      workflow: value.workflow,
-      hasPoster: !!value.poster,
-      author: name.trim().slice(0, 80),
-      canvas,
-      updatePostId: value.updatePostId,
-    });
+    const data = await store.publish(
+      {
+        ownerId,
+        mediaId,
+        title: value.title,
+        workflow: value.workflow,
+        hasPoster: !!value.poster,
+        author: name.trim().slice(0, 80),
+        canvas,
+        updatePostId: value.updatePostId,
+      },
+      writeCover,
+    );
     if (!data && value.updatePostId)
       return errorResponse(c, 409, "POST_MISMATCH", "与原作品或当前账号不一致，未修改或新建作品");
     if (!data) return missing(c);
@@ -191,6 +194,20 @@ export function registerShowcaseRoutes(
     return mediaContentResponse(await media.openPublishedPoster(post.mediaId), false);
   });
 
+  app.put(path + "/:id/poster", async (c) => {
+    if (!store || !media) return unavailable(c);
+    if (!isTrustedBrowserRequest(c.req.raw, allowedOrigins)) return forbidden(c);
+    const session = await requireIdentitySession(c, identity, identityCookie);
+    if (session instanceof Response) return session;
+    const id = publicationId.parse(c.req.param("id"));
+    const body = await readJsonBody(c);
+    if (body instanceof Response) return body;
+    const { poster } = updateVideoPosterSchema.parse(body);
+    const write = await media.prepareVideoCover(Buffer.from(poster.split(",")[1]!, "base64"));
+    const data = await store.updatePoster(session.user.id, id, write);
+    return data ? c.json(videoPostResponseSchema.parse({ ok: true, data })) : missing(c);
+  });
+
   app.get(path + "/:id/canvas/:revision/:key", async (c) => {
     if (!store || !media) return unavailable(c);
     const id = c.req.param("id")!,
@@ -206,7 +223,7 @@ export function registerShowcaseRoutes(
     if (!asset) return missing(c);
     if (c.req.query("variant") === "poster") {
       if (asset.kind !== "video" || !asset.hasPoster) return missing(c);
-      return mediaContentResponse(await media.openPublishedPoster(asset.mediaId), false);
+      return mediaContentResponse(await media.openPublishedPoster(asset.mediaId, true), false);
     }
     if (c.req.query("variant") === "thumb" && asset.kind === "image" && media.openThumb) {
       const preview = await media

@@ -96,6 +96,35 @@ dialog.wc-screening {
   background: #0b0c12;
   color: white;
 }
+.wc-screen-stage.wc-cover-stage {
+  display: grid;
+  place-items: stretch;
+  gap: 0;
+}
+.wc-screen-body.is-original > .wc-screen-stage {
+  display: none;
+}
+.wc-cover-existing {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #0b0c12;
+  border-radius: 10px;
+  margin: 18px 0 6px;
+}
+.wc-cover-editor .wc-cover-existing + p {
+  color: var(--home-muted);
+  font-size: 12px;
+  margin-bottom: 16px;
+}
+.wc-cover-editor [role="alert"] {
+  color: var(--wc-danger, #dd5663);
+}
+.wc-cover-editor .wc-screen-description h2 {
+  font-size: 19px;
+  text-wrap: balance;
+}
 .wc-screen-stage img,
 .wc-screen-stage video {
   width: 100%;
@@ -408,6 +437,10 @@ dialog.wc-screening:has(.wc-album.is-set) {
 .wc-screen-actions .wc-home-button.is-primary:hover:not(:disabled) {
   background: #4341c9;
 }
+.wc-screen-actions .wc-home-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
 .wc-screen-manage {
   display: flex;
   justify-content: space-evenly;
@@ -670,6 +703,53 @@ dialog.wc-screening:has(.wc-album.is-set) {
   .wc-screen-body .wc-screen-stage,
   .wc-stage-map {
     min-height: 140px;
+  }
+}
+@media (max-width: 800px) and (min-height: 501px), (max-width: 620px) {
+  dialog.wc-screening:has(.wc-cover-editor) {
+    height: min(calc(100dvh - 24px), calc(53vw + 336px));
+  }
+  .wc-screen-body:has(.wc-cover-editor) {
+    grid-template-rows: minmax(212px, 1fr) auto;
+  }
+}
+@media (min-width: 621px) and (max-height: 500px) {
+  .wc-screen-body:has(.wc-cover-editor) {
+    grid-template-columns: minmax(0, 1fr) clamp(250px, 35vw, 320px);
+    grid-template-rows: minmax(220px, 1fr);
+  }
+}
+@media (max-width: 800px), (max-height: 640px) {
+  .wc-cover-editor .wc-screen-description > :is(h2, small, p:last-child) {
+    display: none;
+  }
+  .wc-cover-editor .wc-screen-description {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px 0;
+  }
+  .wc-cover-editor .wc-cover-existing {
+    width: 108px;
+    margin: 0;
+    border-radius: 6px;
+  }
+  .wc-cover-editor .wc-cover-existing + p {
+    margin: 0;
+  }
+  .wc-cover-editor .wc-screen-actions {
+    grid-template-columns: 1fr 1fr;
+    border-top: 0;
+    padding: 14px 18px;
+  }
+  .wc-cover-editor .wc-screen-actions p {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .wc-cover-editor {
+    justify-content: center;
+    justify-content: safe center;
   }
 }
 @media (max-height: 530px) {

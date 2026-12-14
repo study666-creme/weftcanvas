@@ -34,6 +34,17 @@ describe("filesystem media object store", () => {
     ).resolves.toBe("reference-media");
   });
 
+  it("replaces a cover in place and retains the last good version on a failed upload", async () => {
+    const store = new FilesystemMediaObjectStore(await temporaryDirectory());
+    const key = "media/aa/item-cover";
+    const write = (text: string) =>
+      store.write(key, chunks(Buffer.from(text)), { expectedSize: 3, maxBytes: 3 });
+    await write("one");
+    await write("two");
+    await expect(write("x")).rejects.toMatchObject({ code: "MEDIA_SIZE_MISMATCH" });
+    expect(await collect((await store.open(key)).stream)).toEqual(Buffer.from("two"));
+  });
+
   it("supports bounded reads and rejects traversal keys", async () => {
     const directory = await temporaryDirectory();
     const store = new FilesystemMediaObjectStore(directory);

@@ -24,6 +24,7 @@ Git 历史或许可证义务。所有源码在本仓库独立编写。
 
 - **OWNED**：登录页的 meridian、shepherd、solstice 三段无声短片及逐段首帧，主页两张 meridian 山景与星轨的矢量星图。场景在本地按程序绘制、离线渲染，不依赖在线视频服务。
 - **OWNED**：《海上末班车》《追光档案》示例的工程数据、文字、原创绘制素材和封面。ZIP 由应用完整备份功能导出；不包含真实用户数据、生成服务凭据或账号绑定。
+- **OWNED**：发布与复刻导览中的片名海报 `docs/examples/coast-poster.webp` 由本仓库的 `tram.webp` 重新构图和排版，信封图标自行绘制。文字使用 Noto Serif SC 和 Noto Sans SC（SIL OFL 1.1）渲染为像素，海报不包含字体文件。演示片段取自已有的 `apps/web/e2e/fixtures/inspiration/tram.mp4`。
 - 文档图在开源界面中拍摄，项目内容为演示素材。站点字体、照片、图标的来源与各自许可另见 [THIRD_PARTY.md](THIRD_PARTY.md)，不随代码重新授权。
 
 ## 贡献要求

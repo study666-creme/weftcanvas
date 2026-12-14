@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
+import sharp from "sharp";
+import type { ShowcaseStore } from "./showcase-store.js";
 
 import { createApiApp } from "../app.js";
 import { IdentityService } from "../identity/service.js";
@@ -42,6 +44,61 @@ const BYTES = Buffer.from("http-media-content");
 const SIGNING_SECRET = "test-secret-with-at-least-thirty-two-bytes";
 
 describe("media HTTP API", () => {
+  it("accepts only same-site cover edits for a signed-in author without republishing", async () => {
+    const writes: string[] = [];
+    const post = {
+      id: MEDIA_ID,
+      title: "航行",
+      author: "灯塔",
+      publishedAt: NOW,
+      width: 1280,
+      height: 720,
+      durationMs: 7000,
+      hasPoster: true,
+      hasWorkflow: true,
+    };
+    const unused = async () => {
+      throw new Error("unexpected showcase operation");
+    };
+    const app = createApp(new MemoryObjectStore(), {
+      publish: unused,
+      list: unused,
+      read: unused,
+      lookup: unused,
+      remove: unused,
+      lookupAsset: unused,
+      async updatePoster(ownerId, id, save) {
+        if (id !== post.id || ownerId !== USER_ID) return null;
+        await save("media/aa/source");
+        writes.push(id);
+        return post;
+      },
+    });
+    const cookie = await register(app);
+    const update = (body: object, session = cookie, origin = "http://localhost", id = post.id) =>
+      app.request("http://localhost/api/v1/showcase/videos/" + id + "/poster", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: session, Origin: origin },
+        body: JSON.stringify(body),
+      });
+    const jpeg = await sharp({
+      create: { width: 16, height: 9, channels: 3, background: "#201f29" },
+    })
+      .jpeg()
+      .toBuffer();
+    const poster = "data:image/jpeg;base64," + jpeg.toString("base64");
+    expect((await update({ poster }, "")).status).toBe(401);
+    expect((await update({ poster }, cookie, "https://other.example")).status).toBe(403);
+    expect((await update({ poster, workflow: null })).status).toBe(400);
+    expect((await update({ poster: "data:image/jpeg;base64,AAAA" })).status).toBe(400);
+    expect((await update({ poster }, cookie, undefined, USER_ID)).status).toBe(404);
+    expect(writes).toEqual([]);
+    const result = await update({ poster });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ ok: true, data: post });
+    expect(writes).toEqual([post.id]);
+  });
+
   it("creates, uploads, reads metadata, and serves authenticated byte ranges", async () => {
     const app = createApp();
     const cookie = await register(app);
@@ -343,7 +400,7 @@ describe("hostedMediaResponse", () => {
   });
 });
 
-function createApp(objects: MediaObjectStore = new MemoryObjectStore()) {
+function createApp(objects: MediaObjectStore = new MemoryObjectStore(), showcase?: ShowcaseStore) {
   const identity = new IdentityService(new MemoryIdentityStore(), {
     now: () => NOW,
     createId: () => USER_ID,
@@ -369,6 +426,7 @@ function createApp(objects: MediaObjectStore = new MemoryObjectStore()) {
     },
     identity,
     media,
+    showcase,
     signedMedia: new SignedMediaAccess({ secret: SIGNING_SECRET, now: () => NOW }),
   });
 }

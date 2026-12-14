@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useStoreApi } from "@xyflow/react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -13,7 +14,6 @@ import {
   FileText,
   X,
 } from "lucide-react";
-import { useNodeOverlayPosition } from "../../hooks/use-node-overlay-position";
 import { stepName, stepParameters } from "../../lib/video-workflow";
 import { Photo, type SharedNode } from "./shared-canvas-node";
 
@@ -80,7 +80,25 @@ export function SharedNodePrompt({
   const { item, asset } = current.data;
   const shell = useRef<HTMLDivElement>(null);
   const [feedback, notify] = useState<"copied" | "manual" | null>(null);
-  useNodeOverlayPosition(current.id, shell);
+  // Unlike the editor, this is a full-screen, immutable graph. Anchor from
+  // the same transform as the node: measuring the previous DOM frame while
+  // jumping between nodes or resizing can leave the reader on top of a shot.
+  const flow = useStoreApi();
+  useLayoutEffect(() => {
+    const box = shell.current;
+    if (!box) return;
+    const position = ([x, y, zoom]: [number, number, number]) => {
+      const center = x + (item.position.x + item.width / 2) * zoom;
+      const bottom = y + (item.position.y + item.height) * zoom;
+      box.style.setProperty("--reader-center", Math.round(center) + "px");
+      box.style.setProperty("--reader-below", Math.round(bottom + 14) + "px");
+    };
+    position(flow.getState().transform);
+    box.dataset.positioned = "true";
+    return flow.subscribe((state, previous) => {
+      if (state.transform !== previous.transform) position(state.transform);
+    });
+  }, [flow, item]);
   const refs = inputs.filter(
     (n) =>
       n.data.asset?.kind === "image" &&

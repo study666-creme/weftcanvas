@@ -96,29 +96,6 @@
   grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr);
   min-height: 0;
 }
-.wc-publish-media {
-  display: flex;
-  position: relative;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  min-height: 0;
-  background: #0a0b13;
-  color: #e0e2f3;
-}
-.wc-publish-media video {
-  position: absolute;
-  width: 100%;
-  height: calc(100% - 44px);
-  top: 0;
-  object-fit: contain;
-}
-.wc-publish-media small {
-  position: absolute;
-  bottom: 12px;
-  font-size: 12.5px;
-  color: #bec2d4;
-}
 .wc-publish form {
   display: flex;
   min-height: 0;
@@ -322,8 +299,9 @@
     flex-direction: column;
     overflow: auto;
   }
-  .wc-publish-media {
-    min-height: 230px;
+  .wc-publish .wc-cover-stage {
+    flex: none;
+    grid-template-rows: clamp(150px, 46vw, 310px) auto;
   }
   .wc-publish form {
     min-height: max-content;

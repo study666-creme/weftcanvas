@@ -34,24 +34,9 @@ import { useCanvasStore } from "../state/canvas-store";
 import { useIdentityStore } from "../state/identity-store";
 import { ShareLink } from "./share-link";
 import { videoWorkUrl } from "../lib/work-share";
+import { captureCoverFrame } from "../lib/video-cover";
+import { CoverTools, useVideoCover } from "./video-cover";
 import "../video-publication.css";
-
-function frame(video: HTMLVideoElement | null, edge = 680) {
-  if (!video?.videoWidth || !video.videoHeight || video.readyState < 2) return undefined;
-  const scale = Math.min(1, edge / Math.max(video.videoWidth, video.videoHeight));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-  canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-  try {
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const url = canvas.toDataURL("image/jpeg", 0.78);
-    return url.length < 200000 && url.startsWith("data:image/jpeg;base64,") ? url : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 // Decode one local shot at a time. Keep the overview static for every visitor.
 async function shotPoster(file: CanvasMedia) {
@@ -76,7 +61,7 @@ async function shotPoster(file: CanvasMedia) {
       video.src = url;
     });
     if (!ready) return;
-    const poster = frame(video, 320);
+    const poster = captureCoverFrame(video, 320);
     return poster && poster.length <= 45000 ? poster : undefined;
   } finally {
     video.removeAttribute("src");
@@ -180,6 +165,10 @@ export default function VideoPublication({
   const [posted, setPosted] = useState<VideoPost | null>(null);
   const [phase, setPhase] = useState<"upload" | "publish" | null>(null);
   const [error, setError] = useState("");
+  const cover = useVideoCover(player, () => {
+    setAccepted(false);
+    setError("");
+  });
   const remoteId = remoteMediaId(media);
   const href = posted ? videoWorkUrl(posted.id) : "";
   const busy = phase !== null;
@@ -192,13 +181,14 @@ export default function VideoPublication({
     return () => box.close();
   }, []);
   const submit = async () => {
-    if (busy || changed || !accepted || !title.trim() || !session) return;
+    if (busy || cover.reading || cover.error || changed || !accepted || !title.trim() || !session)
+      return;
     setError("");
     setPhase(remoteId ? "publish" : "upload");
     try {
       player.current?.pause();
       if (player.current) void rememberVideoFrame(media.id, player.current);
-      const poster = frame(player.current);
+      const poster = cover.selection?.jpeg ?? captureCoverFrame(player.current);
       const mediaId = remoteId ?? (await uploadLocalMedia(media));
       const checkAccount = () => {
         if (session.user.id !== useIdentityStore.getState().session?.user.id)
@@ -279,9 +269,15 @@ export default function VideoPublication({
           </button>
         </header>
         <div className="wc-publish-layout">
-          <div className="wc-publish-media">
-            <video ref={player} src={url} controls playsInline preload="auto" />
-            {!posted && <small>暂停在喜欢的画面，用这一帧作封面</small>}
+          <div
+            className="wc-cover-stage"
+            {...cover.dropHandlers(busy || !!posted || changed || !session)}
+          >
+            <div className="wc-cover-view">
+              <video ref={player} src={url} controls playsInline preload="auto" />
+              {!posted && cover.selection && <img src={cover.selection.jpeg} alt="待发布的封面" />}
+            </div>
+            {!posted && !changed && session && <CoverTools cover={cover} disabled={busy} />}
           </div>
           {changed ? (
             <section className="wc-publish-done">
@@ -452,6 +448,7 @@ export default function VideoPublication({
                   </div>
                 )}
                 <p>
+                  {!cover.selection && "未单独设置封面时，将使用发布时的视频画面。"}
                   {!remoteId ? "将上传这段本地视频，占用云端存储。" : ""}
                   同一账号重复发布相同视频会更新原链接的标题与流程设置。删除本次使用的云端视频会一并下架作品。
                 </p>
@@ -464,13 +461,15 @@ export default function VideoPublication({
                     checked={accepted}
                     onChange={(e) => setAccepted(e.target.checked)}
                   />
-                  我确认有权公开{share ? "整张画布及所有素材，允许他人复刻" : "这段视频"}
+                  我确认有权公开{share ? "整张画布及所有素材" : "这段视频"}
+                  {cover.selection?.source === "图片" && "和所选封面"}
+                  {share && "，允许他人复刻"}
                 </label>
                 {error && <p role="alert">{error}</p>}
                 <button
                   type="submit"
                   className="is-main"
-                  disabled={busy || !title.trim() || !accepted}
+                  disabled={busy || cover.reading || !!cover.error || !title.trim() || !accepted}
                 >
                   {busy ? (
                     <>
