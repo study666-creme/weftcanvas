@@ -22,16 +22,8 @@ export type SharedNode = Node<
   "weftcanvas"
 >;
 
-export function Photo({
-  url,
-  alt,
-  original = false,
-}: {
-  url: string;
-  alt: string;
-  original?: boolean;
-}) {
-  const [mode, setMode] = useState<"thumb" | "full" | "error">(original ? "full" : "thumb");
+export function Photo({ url, alt }: { url: string; alt: string }) {
+  const [mode, setMode] = useState<"thumb" | "full" | "error">("thumb");
   if (mode === "error") return <ImageOff aria-label="图片暂时无法读取" />;
   return (
     <img
@@ -65,7 +57,7 @@ export const SharedCanvasNode = memo(function SharedCanvasNode({
       compact={compact}
       shell={{
         "data-node-status": asset ? "success" : "idle",
-        "data-reader-overview": overview && !selected ? "true" : undefined,
+        "data-reader-overview": overview ? "true" : undefined,
         onPointerEnter: () => hover(true),
         onPointerLeave: () => hover(false),
       }}

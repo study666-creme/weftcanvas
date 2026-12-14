@@ -6,7 +6,7 @@ import {
   ViewportPortal,
   type ReactFlowInstance,
 } from "@xyflow/react";
-import { Copy, LoaderCircle, X } from "lucide-react";
+import { Copy, LoaderCircle } from "lucide-react";
 import type { PublicCanvas } from "@weftcanvas/contracts";
 import { canvasAssetUrl } from "../../lib/api-client";
 import { stepName } from "../../lib/video-workflow";
@@ -22,7 +22,8 @@ import { CanvasZoomDotGrid } from "../canvas-background";
 import { CanvasStarfield } from "../canvas-starfield";
 import { CanvasWaterSurface } from "../canvas-water-surface";
 import { ShareLink } from "../share-link";
-import { Photo, SharedCanvasNode, type SharedNode } from "./shared-canvas-node";
+import { SharedCanvasNode, type SharedNode } from "./shared-canvas-node";
+import { SharedMediaPreview } from "./shared-media-preview";
 import { SharedNodePrompt } from "./shared-node-prompt";
 import "../../xyflow-base.css";
 import "../../workbench-styles.css";
@@ -36,7 +37,7 @@ const empty = new Set<string>();
 // On a short landscape screen, leave the right column to the prompt. On
 // taller screens the prompt follows the selected node, as in the editor.
 const compactLandscape = () =>
-  window.matchMedia("(min-width: 620px) and (max-height: 560px)").matches;
+  window.matchMedia("(min-width: 620px) and (max-height: 680px)").matches;
 
 function frames(graph: PublicCanvas) {
   const lookup = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -88,7 +89,10 @@ export default function SharedCanvas({
   const root = useRef<HTMLElement>(null);
   const [active, select] = useState<string | null>(null);
   const [enlarged, enlarge] = useState(false);
-  const [expanded, expand] = useState(false);
+  const [previewAt, setPreviewAt] = useState<number | null>(null);
+  const focusTimer = useRef(0);
+  const cancelFocus = () => window.clearTimeout(focusTimer.current);
+  useEffect(() => () => window.clearTimeout(focusTimer.current), []);
   const [progress, report] = useState(0);
   const [failure, setFailure] = useState("");
   const [miniMap, toggleMap] = useState(false);
@@ -160,12 +164,9 @@ export default function SharedCanvas({
       },
     };
   }, [active, byId, chosen, edges]);
-  const inspect = (id: string | null, center = false) => {
-    select(id);
-    enlarge(false);
-    expand(false);
-    const item = id ? byId.get(id)?.data.item : undefined;
-    if (!item || !center) return;
+  const focusNode = (id: string) => {
+    const item = byId.get(id)?.data.item;
+    if (!item) return;
     const w = window.innerWidth,
       h = window.innerHeight;
     const side = compactLandscape();
@@ -192,17 +193,25 @@ export default function SharedCanvas({
       { duration: prefersInstantMotion() ? 0 : 220 },
     );
   };
+  const inspect = (id: string | null, center = false) => {
+    cancelFocus();
+    select(id);
+    enlarge(false);
+    setPreviewAt(null);
+    if (id && center) focusNode(id);
+  };
+  const needsFocus = () => compactLandscape() || (canvas.current?.getZoom() ?? 1) < 0.62;
   useEffect(() => {
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || !active) return;
+      if (event.key !== "Escape" || event.defaultPrevented || !active || previewAt !== null) return;
       event.preventDefault();
-      if (expanded) expand(false);
-      else if (enlarged) enlarge(false);
+      window.clearTimeout(focusTimer.current);
+      if (enlarged) enlarge(false);
       else select(null);
     };
     window.addEventListener("keydown", dismiss);
     return () => window.removeEventListener("keydown", dismiss);
-  }, [active, expanded, enlarged]);
+  }, [active, previewAt, enlarged]);
 
   const copy = async () => {
     if (busy) return;
@@ -221,11 +230,17 @@ export default function SharedCanvas({
       onBusy(false);
     }
   };
-  const preview = () => {
+  const preview = (id: string) => {
+    cancelFocus();
+    let time = 0;
     root.current
-      ?.querySelectorAll<HTMLMediaElement>("video,audio")
-      .forEach((media) => media.pause());
-    expand(true);
+      ?.querySelectorAll<HTMLMediaElement>(".react-flow__node video,.react-flow__node audio")
+      .forEach((media) => {
+        if (media.closest(".react-flow__node")?.getAttribute("data-id") === id && !media.ended)
+          time = media.currentTime;
+        media.pause();
+      });
+    setPreviewAt(time);
   };
 
   return (
@@ -233,10 +248,15 @@ export default function SharedCanvas({
       className="wc-original wc-workspace"
       aria-label="只读创作画布"
       ref={root}
+      onPointerDownCapture={cancelFocus}
+      onWheelCapture={cancelFocus}
+      onKeyDownCapture={cancelFocus}
       onPlayCapture={(event) => {
         root.current?.querySelectorAll<HTMLMediaElement>("video,audio").forEach((m) => {
           if (m !== event.target && !m.paused) m.pause();
         });
+        const id = (event.target as Element).closest(".react-flow__node")?.getAttribute("data-id");
+        if (id && (id !== active || needsFocus())) inspect(id, needsFocus());
       }}
     >
       <div className="wc-original-map wc-flow-shell" data-canvas-background={background}>
@@ -254,17 +274,17 @@ export default function SharedCanvas({
               canvas.current = instance;
             }}
             onNodeClick={(e, n) => {
-              if (!(e.target as Element).closest("button,input"))
-                inspect(
-                  n.id,
-                  (compactLandscape() || (canvas.current?.getZoom() ?? 1) < 0.62) &&
-                    n.id !== active,
-                );
+              if ((e.target as Element).closest("button,input")) return;
+              inspect(n.id);
+              // Details appear immediately. Keep the hit target still until a
+              // possible second press; another gesture cancels the camera move.
+              if (needsFocus() && e.detail <= 1)
+                focusTimer.current = window.setTimeout(() => focusNode(n.id), 320);
             }}
             onNodeDoubleClick={(e, n) => {
               if ((e.target as Element).closest("button,input")) return;
               inspect(n.id);
-              if (n.data.url) preview();
+              if (n.data.url) preview(n.id);
               else enlarge(true);
             }}
             onPaneClick={() => inspect(null)}
@@ -289,6 +309,9 @@ export default function SharedCanvas({
             disableKeyboardA11y
             zoomOnDoubleClick={false}
             panOnDrag
+            paneClickDistance={4}
+            noPanClassName="nodrag"
+            noWheelClassName="wc-node-prompt-composer"
             zoomOnScroll
             zoomOnPinch
             preventScrolling
@@ -330,7 +353,7 @@ export default function SharedCanvas({
                 outputs={links.outputs}
                 onInspect={(id) => inspect(id, true)}
                 onClose={() => inspect(null)}
-                onExpand={preview}
+                onExpand={() => preview(chosen.id)}
                 enlarged={enlarged}
                 onEnlarge={enlarge}
               />
@@ -381,31 +404,15 @@ export default function SharedCanvas({
           </select>
         </div>
       </div>
-      {expanded && chosen?.data.url && (
-        <div className="wc-original-overlay" onClick={() => expand(false)}>
-          <button type="button" autoFocus aria-label="关闭素材预览">
-            <X />
-          </button>
-          {chosen.data.item.kind === "image" ? (
-            <Photo original url={chosen.data.url} alt={chosen.data.item.title} />
-          ) : chosen.data.item.kind === "video" ? (
-            <video
-              aria-label={chosen.data.item.title}
-              controls
-              playsInline
-              poster={chosen.data.poster}
-              src={chosen.data.url}
-              onClick={(e) => e.stopPropagation()}
-            />
-          ) : (
-            <audio
-              aria-label={chosen.data.item.title}
-              controls
-              src={chosen.data.url}
-              onClick={(e) => e.stopPropagation()}
-            />
-          )}
-        </div>
+      {previewAt !== null && chosen?.data.url && chosen.data.asset && (
+        <SharedMediaPreview
+          url={chosen.data.url}
+          title={chosen.data.item.title || stepName[chosen.data.item.kind]}
+          poster={chosen.data.poster}
+          kind={chosen.data.asset.kind}
+          startAt={previewAt}
+          onClose={() => setPreviewAt(null)}
+        />
       )}
     </section>
   );

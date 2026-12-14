@@ -71,6 +71,12 @@ dialog.wc-screening:has(.is-original) {
 .wc-original-map .react-flow__pane.dragging {
   cursor: grabbing;
 }
+/* In the editor the pan shield takes over a drag that began on the pane.
+   Here XYFlow also starts panning on mousedown on a read-only node. The
+   shield must not steal mouseup and turn a node click into a pane click. */
+.wc-original.wc-workspace.is-viewport-moving .react-flow__pane.dragging::after {
+  content: none;
+}
 .wc-original-map .react-flow__node,
 .wc-original-map .wc-node-type-label {
   cursor: pointer;
@@ -81,11 +87,46 @@ dialog.wc-screening:has(.is-original) {
 .wc-original-map .wc-node-drag-strip {
   pointer-events: none;
 }
-.wc-original-map [data-reader-overview] :is(.wc-mini-player, .wc-node-video-player) {
-  pointer-events: none;
+/* Keep the middle of each frame free for inspecting or double-clicking.
+   Only the explicit play control should start a decoder. */
+.wc-original-map .wc-node-video-player :is(.wc-video-playback, .wc-video-poster--lazy) {
+  inset: auto auto 20px 12px;
+  width: 36px;
+  height: 36px;
+  transform: none;
+  background: #0a0e16bc;
+  opacity: 1;
+  pointer-events: auto;
 }
-.wc-original-map [data-reader-overview] .wc-video-poster--lazy {
-  opacity: 0;
+.wc-original-map
+  [data-reader-overview]
+  .wc-node-video-player
+  :is(.wc-video-playback, .wc-video-poster--lazy) {
+  width: min(64px, 29%);
+  height: auto;
+  aspect-ratio: 1;
+  bottom: 16px;
+}
+.wc-original-map
+  [data-reader-overview]
+  .wc-node-video-player
+  :is(.wc-video-playback, .wc-video-poster--lazy)
+  svg {
+  width: 48%;
+  height: 48%;
+}
+.wc-original-map .wc-node-video-player .wc-video-controls input {
+  pointer-events: auto;
+}
+@media (hover: none) {
+  /* Touch hit adjustment can otherwise route a tap on a 30px thumbnail to
+     its tiny scrubber instead of the card. Seeking returns on inspection. */
+  .wc-original-map
+    .react-flow__node:not(.selected)
+    [data-reader-overview]
+    :is(.wc-mini-player-seek, .wc-video-controls) {
+    visibility: hidden;
+  }
 }
 .wc-original-map .react-flow__node-weftcanvas:focus-visible {
   outline: 2px solid var(--wc-brand);
@@ -109,7 +150,7 @@ dialog.wc-screening:has(.is-original) {
   width: min(820px, calc(100vw - 32px));
   transform: translate3d(
     clamp(16px, calc(var(--reader-center) - 50%), calc(100vw - 16px - 100%)),
-    clamp(var(--reader-gutter), var(--reader-below), calc(100dvh - var(--reader-gutter) - 100%)),
+    clamp(var(--reader-gutter), var(--reader-y), calc(100dvh - var(--reader-gutter) - 100%)),
     0
   );
 }
@@ -118,6 +159,11 @@ dialog.wc-screening:has(.is-original) {
   grid-auto-rows: max-content;
   overflow-y: auto;
   scrollbar-width: thin;
+}
+@media (max-width: 619px), (min-height: 681px) {
+  .wc-original-inspector:not(.wc-node-prompt-shell--expanded) .wc-node-prompt-composer {
+    max-height: min(var(--reader-room), calc(100dvh - 2 * var(--reader-gutter)));
+  }
 }
 .wc-original-inspector footer button {
   white-space: nowrap;
@@ -174,6 +220,18 @@ dialog.wc-screening:has(.is-original) {
 .wc-original-nav button:hover {
   background: var(--wc-surface-muted);
   color: var(--wc-text);
+}
+.wc-original-nav .wc-original-preview-action {
+  height: 30px;
+  padding-inline: 9px;
+  border-radius: 8px;
+  color: var(--wc-text);
+  background: var(--wc-surface-muted);
+  white-space: nowrap;
+  font-weight: 550;
+}
+.wc-original-nav .wc-original-preview-action:hover {
+  background: color-mix(in srgb, var(--wc-text) 13%, transparent);
 }
 .wc-original-inspector .wc-node-reference-chips {
   grid-template-columns: 84px minmax(0, 1fr);
@@ -313,45 +371,117 @@ dialog.wc-screening:has(.is-original) {
   color: var(--wc-text);
   background: var(--wc-surface);
 }
-.wc-original-overlay {
-  position: absolute;
+dialog.wc-original-overlay {
+  position: fixed;
   inset: 0;
-  z-index: 80;
-  width: 100%;
-  height: 100%;
-  background: #07080bf2;
-  cursor: zoom-out;
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  overflow: hidden;
+  color: #f0f1f5;
+  color-scheme: dark;
+  background: #090a0d;
+}
+.wc-original-overlay[open] {
   display: grid;
+  grid-template-rows: 54px minmax(0, 1fr) auto;
   place-items: center;
 }
-.wc-original-overlay img {
+.wc-original-overlay > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 16px;
+  min-width: 0;
+  width: 100%;
+}
+.wc-original-overlay > header strong {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wc-original-overlay button {
+  min-width: 36px;
+  min-height: 36px;
+  font-size: 13px;
+  background: #ffffff10;
+}
+.wc-original-overlay button:enabled:hover {
+  color: white;
+  background: #ffffff24;
+}
+.wc-original-overlay button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.wc-original-overlay button svg {
+  width: 18px;
+}
+.wc-original-overlay > video {
   width: 100%;
   height: 100%;
   min-height: 0;
   min-width: 0;
   object-fit: contain;
+  background: #000;
 }
-.wc-original-overlay video {
-  max-width: 96vw;
-  max-height: 92dvh;
-  cursor: auto;
+.wc-original-audio,
+.wc-original-overlay > [role="alert"] {
+  display: grid;
+  justify-items: center;
+  gap: 24px;
+}
+.wc-original-audio > svg {
+  width: 48px;
+  height: 48px;
+  color: #d7d8e0;
 }
 .wc-original-overlay audio {
   width: min(560px, 90vw);
-  cursor: auto;
 }
-.wc-original-overlay button {
+.wc-original-photo {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+  cursor: zoom-in;
+}
+.wc-original-photo[data-zoomed="true"] {
+  cursor: grab;
+}
+.wc-original-photo[data-zoomed="true"]:active {
+  cursor: grabbing;
+}
+.wc-original-photo img {
   position: absolute;
-  top: 18px;
-  right: 18px;
-  color: white;
-  background: #0a0a0caa;
-  width: 34px;
-  height: 34px;
-  z-index: 1;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
 }
-.wc-original-overlay button svg {
-  width: 18px;
+.wc-original-photo-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 max(10px, env(safe-area-inset-bottom));
+}
+.wc-original-photo-controls output {
+  min-width: 58px;
+  text-align: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 @media (max-width: 900px) {
   .wc-original-top span {
@@ -396,6 +526,16 @@ dialog.wc-screening:has(.is-original) {
   }
 }
 @media (max-width: 510px) {
+  .wc-original-nav {
+    padding-inline: 6px;
+    gap: 3px;
+  }
+  .wc-original-nav .wc-original-preview-action {
+    padding-inline: 6px;
+  }
+  .wc-original-nav .wc-original-preview-action svg {
+    display: none;
+  }
   .wc-original-fork .wc-home-button.is-primary {
     padding: 0 9px;
   }
@@ -440,7 +580,7 @@ dialog.wc-screening:has(.is-original) {
   }
 }
 /* Matches compactLandscape() in the viewer. */
-@media (min-width: 620px) and (max-height: 560px) {
+@media (min-width: 620px) and (max-height: 680px) {
   .wc-original-inspector:not(.wc-node-prompt-shell--expanded) {
     width: clamp(300px, 47vw, 580px);
     left: auto;
@@ -448,6 +588,10 @@ dialog.wc-screening:has(.is-original) {
     top: 50%;
     transform: translateY(-50%);
     transition: opacity 90ms ease;
+  }
+  .wc-original-inspector[data-reader-left]:not(.wc-node-prompt-shell--expanded) {
+    left: 16px;
+    right: auto;
   }
 }
 @media (max-height: 525px) {

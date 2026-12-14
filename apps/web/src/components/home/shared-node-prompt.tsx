@@ -6,6 +6,8 @@ import {
   Maximize2,
   Minimize2,
   Scan,
+  Focus,
+  Play,
   Copy,
   Check,
   ArrowUpRight,
@@ -87,17 +89,38 @@ export function SharedNodePrompt({
   useLayoutEffect(() => {
     const box = shell.current;
     if (!box) return;
+    let height = 0;
     const position = ([x, y, zoom]: [number, number, number]) => {
       const center = x + (item.position.x + item.width / 2) * zoom;
-      const bottom = y + (item.position.y + item.height) * zoom;
+      const top = y + item.position.y * zoom;
+      const bottom = top + item.height * zoom;
+      const gutter = window.innerWidth <= 720 ? 60 : 80;
+      // Keep the second press on the thumbnail. When neither side fits
+      // the whole inspector it can scroll until the camera settles.
+      const above = top - gutter - 14;
+      const below = window.innerHeight - gutter - bottom - 14;
+      const up = below < height && above > below;
+      const yPos = up ? top - height - 14 : bottom + 14;
+      box.style.setProperty("--reader-room", Math.floor(Math.max(160, above, below)) + "px");
       box.style.setProperty("--reader-center", Math.round(center) + "px");
-      box.style.setProperty("--reader-below", Math.round(bottom + 14) + "px");
+      box.style.setProperty("--reader-y", Math.round(yPos) + "px");
+      box.toggleAttribute("data-reader-left", center > window.innerWidth / 2);
     };
-    position(flow.getState().transform);
+    const resize = () => {
+      height = box.offsetHeight;
+      position(flow.getState().transform);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(box);
+    resize();
     box.dataset.positioned = "true";
-    return flow.subscribe((state, previous) => {
+    const stop = flow.subscribe((state, previous) => {
       if (state.transform !== previous.transform) position(state.transform);
     });
+    return () => {
+      observer.disconnect();
+      stop();
+    };
   }, [flow, item]);
   const refs = inputs.filter(
     (n) =>
@@ -115,6 +138,7 @@ export function SharedNodePrompt({
     asset?.width && asset?.height && asset.width + " × " + asset.height,
     asset?.durationMs && (asset.durationMs / 1000).toFixed(1) + " 秒",
   ].filter(Boolean);
+  const previewLabel = item.kind === "image" ? "放大原图" : "预览" + stepName[item.kind];
   async function copyPrompt() {
     try {
       await navigator.clipboard.writeText(item.prompt);
@@ -143,14 +167,24 @@ export function SharedNodePrompt({
             <small>
               {index + 1} / {nodes.length}
             </small>
+            <button
+              type="button"
+              aria-label="聚焦节点"
+              title="聚焦节点"
+              onClick={() => onInspect(current.id)}
+            >
+              <Focus />
+            </button>
             {asset && (
               <button
-                aria-label={item.kind === "image" ? "放大原图" : "预览" + stepName[item.kind]}
-                title={"预览" + stepName[item.kind]}
+                className="wc-original-preview-action"
+                aria-label={previewLabel}
+                title={previewLabel}
                 type="button"
                 onClick={onExpand}
               >
-                <Scan />
+                {item.kind === "image" ? <Scan /> : <Play />}
+                <span>{previewLabel}</span>
               </button>
             )}
             <button

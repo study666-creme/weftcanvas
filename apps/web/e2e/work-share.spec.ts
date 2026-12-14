@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const id = "44444444-4444-4444-8444-444444444444";
@@ -209,6 +210,224 @@ test("原画布在矮屏与手机上查看长提示词，定位栏不会遮住�
     await inspector.getByRole("button", { name: "收起节点详情" }).click();
     await expect(inspector).toHaveCount(0);
   }
+});
+
+async function openOverview(page: Page) {
+  // Real projects start far below the compact threshold: selection must
+  // work on the thumbnails, not just via the node locator at bottom right.
+  const graph = {
+    ...canvas,
+    nodes: [
+      ...canvas.nodes.map((n, i) => ({ ...n, position: { x: i * 890, y: 0 } })),
+      {
+        ...shape,
+        id: "n3",
+        title: "水声",
+        kind: "audio",
+        asset: "a2",
+        prompt: "先听水声。",
+        position: { x: 2550, y: 490 },
+      },
+    ],
+    assets: [
+      ...canvas.assets,
+      {
+        ...asset,
+        key: "a2",
+        kind: "audio",
+        mimeType: "audio/wav",
+        width: null,
+        height: null,
+        durationMs: 5000,
+      },
+    ],
+  };
+  const requests: string[] = [];
+  await page.route("**" + root, (r) =>
+    r.fulfill({ json: { ok: true, data: { ...film, workflow: null, canvas: graph } } }),
+  );
+  await page.route("**" + root + "/canvas/" + revision + "/**", (r) => {
+    const key = r.request().url().split("/").pop()!;
+    requests.push(key);
+    if (key.startsWith("a0")) {
+      return r.fulfill({
+        path: fileURLToPath(new URL("../public/inspiration/wave.webp", import.meta.url)),
+      });
+    }
+    if (key === "a1") {
+      // A 200-only fixture cannot seek during loadedmetadata in Chromium.
+      const path = fileURLToPath(new URL("./fixtures/inspiration/tidal.mp4", import.meta.url));
+      const size = statSync(path).size;
+      return r.fulfill({
+        path,
+        status: 206,
+        headers: { "accept-ranges": "bytes", "content-range": `bytes 0-${size - 1}/${size}` },
+        contentType: "video/mp4",
+      });
+    }
+    return r.fulfill({ status: 404 });
+  });
+  await page.goto(entry + "&view=canvas");
+  const board = page.getByRole("region", { name: "只读创作画布" });
+  await expect(board.locator(".react-flow__node-weftcanvas")).toHaveCount(4);
+  await expect(board.locator("[data-reader-overview]")).toHaveCount(4);
+  const detail = board.getByRole("region", { name: "只读节点详情" });
+  const node = (name: string) => board.getByRole("button", { name, exact: true });
+  return { board, node, detail, requests };
+}
+
+test("按下再松开仍选中只读节点，查看与复制提示词不启动影音", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-write", "clipboard-read"]);
+  const { board, node, detail, requests } = await openOverview(page);
+  // Leave a paint between down and up to catch the editor's drag shield.
+  await node("终点").click({ delay: 100 });
+  await expect(detail.getByLabel("提示词与说明")).toHaveText("向前缓缓推进。");
+  await expect(detail.getByLabel("模型与参数")).toContainText("cinema");
+  await expect(node("终点")).toHaveClass(/selected/);
+  await expect.poll(async () => (await node("终点").boundingBox())!.width).toBeGreaterThan(235);
+  await node("展开提示词").click();
+  await node("复制节点文字").click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe("向前缓缓推进。");
+  await page.keyboard.press("Escape");
+  await expect(node("展开提示词")).toBeVisible();
+  await node("参考图1 · 河岸").click();
+  await expect(detail.getByLabel("提示词与说明")).toHaveText("一条河流穿过山谷。");
+  await page.keyboard.press("Escape");
+  await expect(detail).toHaveCount(0);
+  await expect(board).toBeVisible();
+  expect(requests.filter((k) => !k.startsWith("a0"))).toEqual([]);
+});
+
+test("总览双击开原图，滚轮缩放与拖动只改变图片，Esc 返回原节点", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 620 });
+  const { board, node, detail, requests } = await openOverview(page);
+  const initial = await board.getByLabel("画布缩放").getAttribute("aria-valuetext");
+  await node("河岸").dblclick({ delay: 75 });
+  const viewer = page.getByRole("dialog", { name: "素材预览 · 河岸" });
+  const image = viewer.getByRole("img");
+  await expect(image).toBeVisible();
+  expect(requests).toContain("a0");
+  const first = (await image.boundingBox())!;
+  await viewer.getByRole("button", { name: "放大图片" }).click();
+  await expect.poll(async () => (await image.boundingBox())!.width).toBeGreaterThan(first.width);
+  await viewer.locator(".wc-original-photo").hover();
+  await page.mouse.wheel(0, -200);
+  await expect
+    .poll(async () => (await image.boundingBox())!.width)
+    .toBeGreaterThan(first.width * 1.5);
+  const before = (await image.boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(620, 290, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await image.boundingBox())!.x).toBeGreaterThan(before.x + 10);
+  await viewer.getByRole("button", { name: "原始大小" }).click();
+  await expect(viewer.getByRole("status")).toHaveText("100%");
+  await viewer.getByRole("button", { name: "适应窗口" }).click();
+  await expect.poll(async () => (await image.boundingBox())!.width).toBeCloseTo(first.width, 0);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(detail.getByLabel("提示词与说明")).toHaveText("一条河流穿过山谷。");
+  await expect(board.getByLabel("画布缩放")).toHaveAttribute("aria-valuetext", initial!);
+  await node("放大原图").click();
+  await expect(viewer).toBeVisible();
+  await viewer.getByRole("button", { name: "关闭素材预览" }).click();
+  await expect(detail).toBeVisible();
+});
+
+test("总览可直接播放，放大续播不叠音，双击视频不误触空白", async ({ page }) => {
+  const { board, node, detail, requests } = await openOverview(page);
+  const start = node("加载并播放 终点");
+  await expect(start).toHaveCSS("opacity", "1");
+  expect(requests).not.toContain("a1");
+  await start.click({ delay: 75 });
+  const inline = node("终点").locator("video");
+  await expect.poll(() => inline.evaluate((v) => v.currentTime)).toBeGreaterThan(0.25);
+  await expect(detail).toContainText("向前缓缓推进。");
+  await node("暂停视频").click();
+  await expect(inline).toHaveJSProperty("paused", true);
+  const time = await inline.evaluate((v) => v.currentTime);
+  expect(time).toBeGreaterThan(0.25);
+  const resumed = page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const listener = (e: Event) => {
+          const media = e.target;
+          if (media instanceof HTMLVideoElement && media.closest(".wc-original-overlay")) {
+            document.removeEventListener("playing", listener, true);
+            resolve(media.currentTime);
+          }
+        };
+        document.addEventListener("playing", listener, true);
+      }),
+  );
+  await node("预览视频").click();
+  const viewer = page.getByRole("dialog", { name: "素材预览 · 终点" });
+  const big = viewer.locator("video");
+  await expect(big).toHaveJSProperty("controls", true);
+  await expect.poll(() => big.evaluate((v) => v.currentTime)).toBeGreaterThan(time + 0.1);
+  expect(await resumed).toBeGreaterThanOrEqual(time - 0.03);
+  await expect(inline).toHaveJSProperty("paused", true);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await node("收起节点详情").click();
+  await node("定位全部内容").click();
+  await expect(board.locator("[data-reader-overview]")).toHaveCount(4);
+  await node("终点").dblclick({ delay: 60 });
+  await expect(big).toBeVisible();
+  await expect.poll(() => big.evaluate((v) => !v.paused && v.currentTime > 0)).toBe(true);
+});
+
+test.describe("触屏只读画布", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 760 } });
+  test("双指放大原图不改变画布视口，轻触适应窗口还原", async ({ page, context, browserName }) => {
+    test.skip(browserName !== "chromium", "Requires simulated multi-touch");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { board, node, detail } = await openOverview(page);
+    await node("河岸").tap();
+    await expect(detail).toBeVisible();
+    await expect.poll(async () => (await node("河岸").boundingBox())!.width).toBeGreaterThan(300);
+    const camera = board.locator(".react-flow__viewport");
+    const start = await camera.getAttribute("style");
+    await node("放大原图").tap();
+    const viewer = page.getByRole("dialog", { name: "素材预览 · 河岸" });
+    const img = viewer.getByRole("img");
+    await expect(img).toBeVisible();
+    const width = (await img.boundingBox())!.width;
+    const session = await context.newCDPSession(page);
+    const points = (radius: number) => [
+      { x: 195 - radius, y: 380, id: 1 },
+      { x: 195 + radius, y: 380, id: 2 },
+    ];
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(36) });
+    for (const r of [44, 56, 68, 80])
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: points(r) });
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await session.detach();
+    await expect.poll(async () => (await img.boundingBox())!.width).toBeGreaterThan(width * 1.8);
+    await viewer.getByRole("button", { name: "适应窗口" }).tap();
+    await expect.poll(async () => (await img.boundingBox())!.width).toBeCloseTo(width, 0);
+    await viewer.getByRole("button", { name: "关闭素材预览" }).tap();
+    await expect(detail).toBeVisible();
+    await expect(camera).toHaveAttribute("style", start!);
+  });
+
+  test("单点小音频卡查看提示词，素材失效可重试和返回", async ({ page }) => {
+    const { node, detail, requests } = await openOverview(page);
+    await node("水声").tap();
+    await expect(detail.getByLabel("提示词与说明")).toHaveText("先听水声。");
+    await expect.poll(async () => (await node("水声").boundingBox())!.width).toBeGreaterThan(180);
+    expect(requests).not.toContain("a2");
+    await node("预览音频").tap();
+    const viewer = page.getByRole("dialog", { name: "素材预览 · 水声" });
+    await expect(viewer.getByRole("alert")).toContainText("素材暂时无法读取");
+    const attempts = requests.length;
+    await viewer.getByRole("button", { name: "重新加载" }).tap();
+    await expect.poll(() => requests.length).toBeGreaterThan(attempts);
+    await viewer.getByRole("button", { name: "关闭素材预览" }).tap();
+    await expect(detail).toBeVisible();
+  });
 });
 
 test("分享后作者撤下流程只保留成片，访客不再看到复刻入口", async ({ page }) => {
