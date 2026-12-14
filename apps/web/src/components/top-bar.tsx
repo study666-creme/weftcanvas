@@ -3,6 +3,7 @@ import {
   Clock4,
   Coins,
   Keyboard,
+  LogIn,
   Menu,
   Moon,
   Newspaper,
@@ -72,6 +73,7 @@ export const TopBar = memo(function TopBar({
   const projectSidebarOpen = useProjectLibraryStore((state) => state.open);
   const toggleProjectSidebar = useProjectLibraryStore((state) => state.toggle);
   const identityStatus = useIdentityStore((state) => state.status);
+  const loginAvailable = useIdentityStore((state) => state.capabilities.available);
   const identitySession = useIdentityStore((state) => state.session);
   const openAccount = useIdentityStore((state) => state.openDialog);
   const credits = useWalletStore((state) => state.summary?.credits ?? null);
@@ -283,6 +285,16 @@ export const TopBar = memo(function TopBar({
                 </span>
               ) : null}
             </span>
+          </button>
+        ) : identityStatus === "anonymous" && loginAvailable ? (
+          <button
+            type="button"
+            className="wc-icon-button"
+            aria-label="登录画布账号"
+            title="登录画布账号"
+            onClick={() => openAccount()}
+          >
+            <LogIn aria-hidden="true" />
           </button>
         ) : null}
       </div>

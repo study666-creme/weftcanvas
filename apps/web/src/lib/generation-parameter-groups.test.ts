@@ -8,8 +8,66 @@ import {
   setExclusiveParameter,
 } from "./generation-config";
 import { partitionGenerationParameters } from "./generation-parameter-groups";
+import { controlValue, mergeDraftParameters } from "./image-version-control";
 
 describe("generation parameter groups", () => {
+  it("renders one edition picker, persists real wire values and never revives a conflicting default", () => {
+    const model = createModel("image", [
+      parameter("prompt", "string", { required: true }),
+      parameter("version", "string", {
+        default: "8.2",
+        options: ["5", "6.1", "7", "8.2"],
+        mutuallyExclusiveWith: ["niji_version"],
+      }),
+      parameter("niji_version", "string", {
+        options: ["5", "6", "7", "8"],
+        mutuallyExclusiveWith: ["version"],
+      }),
+      parameter("aspect_ratio", "string", { options: ["1:1", "16:9"] }),
+      parameter("quality", "string", { options: ["auto", "2", "4"] }),
+      parameter("hd", "boolean"),
+      parameter("seed", "integer"),
+    ]);
+    const { quickParameters, moreParameters } = partitionGenerationParameters(model);
+    expect(names(quickParameters)).toEqual(["version", "aspect_ratio", "quality", "hd"]);
+    expect(names(moreParameters)).toEqual(["seed"]);
+    const control = quickParameters[0]!;
+    expect(control.options).toEqual([
+      "MJ 8.2",
+      "MJ 7",
+      "MJ 6.1",
+      "MJ 5",
+      "Niji 8",
+      "Niji 7",
+      "Niji 6",
+      "Niji 5",
+    ]);
+    const initial = defaultModelParameters(model);
+    expect(controlValue(control, initial)).toBe("MJ 8.2");
+    const niji = setExclusiveParameter(model, { ...initial, seed: 0 }, control.name, "Niji 7");
+    expect(niji).toEqual({ niji_version: "7", seed: 0 });
+    expect(controlValue(control, niji)).toBe("Niji 7");
+    expect(reconcileModelParameters(model, niji)).toEqual(niji);
+    expect(composeModelParameters(model, "金鱼", niji)).toEqual({
+      prompt: "金鱼",
+      niji_version: "7",
+      seed: 0,
+    });
+    const mj = setExclusiveParameter(model, niji, control.name, "MJ 7");
+    expect(controlValue(control, mj)).toBe("MJ 7");
+    expect(composeModelParameters(model, "金鱼", mj)).toEqual({
+      prompt: "金鱼",
+      version: "7",
+      seed: 0,
+    });
+    expect(model.parameters[1]?.options).toEqual(["5", "6.1", "7", "8.2"]);
+    expect(mergeDraftParameters(mj, { niji_version: "7" })).toEqual(niji);
+    expect(mergeDraftParameters(niji, { version: "7" })).toEqual(mj);
+    expect(mergeDraftParameters(niji, { quality: "2" })).toEqual({ ...niji, quality: "2" });
+    const conflict = { niji_version: "7", version: "5" };
+    expect(mergeDraftParameters(undefined, conflict)).toEqual(conflict);
+  });
+
   it("keeps up to four common image parameters directly available", () => {
     const model = createModel("image", [
       parameter("prompt", "string", { required: true }),

@@ -515,7 +515,15 @@ async function buildWeftcanvasImageRequestPayload(
 
   const options: Record<string, unknown> = {};
   for (const parameter of route.parameters) {
-    if (IMAGE_CORE_PARAMETER_NAMES.has(parameter.name) || isMediaParameter(parameter.name))
+    // The envelope's version is image.v1. A declared MJ/Niji pair has a
+    // separate model version which belongs in options, never in the envelope.
+    const modelVersion =
+      parameter.name === "version" &&
+      route.parameters.some((field) => field.name === "niji_version");
+    if (
+      (!modelVersion && IMAGE_CORE_PARAMETER_NAMES.has(parameter.name)) ||
+      isMediaParameter(parameter.name)
+    )
       continue;
     const value =
       parameter.fixed !== undefined ? parameter.fixed : request.parameters[parameter.name];

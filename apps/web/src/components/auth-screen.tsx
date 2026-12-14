@@ -1,12 +1,11 @@
 import {
   AlertCircle,
   ArrowRight,
+  ArrowUpRight,
   Check,
   Eye,
   EyeOff,
-  ExternalLink,
   FlaskConical,
-  KeyRound,
   LoaderCircle,
   LockKeyhole,
   Mail,
@@ -64,14 +63,8 @@ function clearRememberedCredentials() {
 }
 
 /**
- * Full-screen entry with original 1080p shorts. One decoder is active
- * at a time, with a matching frame-zero still for low-motion/data users.
- * `?film=1` 仅预览旧的程序化 WebGL 引擎；默认入口不下载这部分代码。
- *
- * `mandatory`（首屏登录页）：登录页作为独立页面渲染时使用——直接展示登录/注册
- * 表单，表单下方提供与登录同权重的「游客访问」按钮：免登录进入首屏落地页
- * （本地项目 + BYOK），不要求凭据。账号层弹窗（非闸门）同样直接展示表单；
- * 渲染与进入逻辑见 App.tsx。
+ * The standalone route offers guest entry. In the studio the same surface
+ * closes back into the work in progress. Video never gates the form.
  */
 export function AuthScreen({
   mandatory = false,
@@ -105,19 +98,31 @@ export function AuthScreen({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [filmLabels, setFilmLabels] = useState<readonly string[] | null>(null);
   const [chapter, setChapter] = useState<InterstellarChapter>(0);
+  const [screening, setScreening] = useState(false);
   // 只有 ?film=1 才启动程序化 WebGL 影片（dev 预览）；默认走预渲染视频。
   const filmPreview = new URLSearchParams(window.location.search).get("film") === "1";
 
   const effectiveMode = capabilities.registration === "native" ? mode : "login";
 
-  const remembered = useRef(loadRememberedCredentials());
-  const [email, setEmail] = useState(remembered.current?.email ?? "");
-  const [password, setPassword] = useState(remembered.current?.password ?? "");
+  const [remembered] = useState(loadRememberedCredentials);
+  const [email, setEmail] = useState(remembered?.email ?? "");
+  const [password, setPassword] = useState(remembered?.password ?? "");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
-  const [remember, setRemember] = useState(() => remembered.current !== null);
+  const [remember, setRemember] = useState(remembered !== null);
+  const isLogin = effectiveMode === "login";
+  const pending = busy || status === "loading";
+
+  function switchMode(next: "login" | "register") {
+    if (pending || next === effectiveMode) return;
+    setFormError(null);
+    setShowPassword(false);
+    setPassword("");
+    setConfirmPassword("");
+    setMode(next);
+  }
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("film") !== "1") return;
@@ -143,6 +148,7 @@ export function AuthScreen({
 
   const submitIdentity = async (event: FormEvent) => {
     event.preventDefault();
+    if (pending || !capabilities.available) return;
     setFormError(null);
     const check = checkIdentityForm({
       mode: effectiveMode,
@@ -167,36 +173,74 @@ export function AuthScreen({
       }
       setPassword("");
       setConfirmPassword("");
+      setShowPassword(false);
       setDisplayName("");
     }
   };
 
   return (
     <div
-      className={`wc-auth-screen ${filmLabels ? "is-film" : ""}`}
+      className={`wc-auth-screen ${filmLabels ? "is-film" : ""}${screening ? " is-screening" : ""}`}
       role="dialog"
+      tabIndex={-1}
       aria-modal="true"
-      aria-label="登录纬线"
+      aria-label={screening ? "沉浸观看短片" : "登录纬线"}
       data-wc-preserve-drawers
+      onKeyDown={(event) => {
+        if (event.defaultPrevented) return;
+        const root = event.currentTarget;
+        if (event.key === "Escape" && screening) {
+          event.preventDefault();
+          event.stopPropagation();
+          setScreening(false);
+          root.querySelector<HTMLButtonElement>(".wc-auth-watch")?.focus({ preventScroll: true });
+          return;
+        }
+        if (event.key === "Tab") {
+          // The dashboard or a partially edited canvas can remain underneath.
+          const stops = Array.from(
+            root.querySelectorAll<HTMLElement>("button, input, a[href]"),
+          ).filter(
+            (el) =>
+              el.tabIndex >= 0 &&
+              !el.matches(":disabled") &&
+              !el.closest("[inert]") &&
+              el.getClientRects().length,
+          );
+          if (
+            event.target === root ||
+            event.target === (event.shiftKey ? stops[0] : stops.at(-1))
+          ) {
+            event.preventDefault();
+            (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
+          }
+        }
+        if (
+          event.key === "Escape" &&
+          !mandatory &&
+          !(CSS.supports("selector(:popover-open)") && root.querySelector(":popover-open"))
+        ) {
+          event.stopPropagation();
+          close();
+        }
+      }}
     >
       {filmPreview ? (
         <canvas ref={canvasRef} className="wc-auth-film" aria-hidden="true" />
       ) : (
-        <AuthFilmBackground />
+        <AuthFilmBackground screening={screening} onScreeningChange={setScreening} />
       )}
       <div className="wc-auth-veil" aria-hidden="true" />
 
-      <header className="wc-auth-brand">
-        <span className="wc-auth-brand-mark">
-          <img src="/weftcanvas-logo-ui.webp" alt="" aria-hidden="true" />
-        </span>
+      <header className="wc-auth-brand" inert={screening}>
+        <img src="/weftcanvas-logo-ui.webp" alt="" width={44} height={44} />
         <span className="wc-auth-brand-copy">
           <strong>纬线</strong>
           <small>Weftcanvas</small>
         </span>
       </header>
 
-      <div className="wc-auth-actions">
+      <div className="wc-auth-actions" inert={screening}>
         <StudioPalette />
         {onToggleTheme ? (
           <button
@@ -218,7 +262,6 @@ export function AuthScreen({
             onClick={close}
           >
             <X aria-hidden="true" />
-            <span>稍后再说</span>
           </button>
         ) : null}
       </div>
@@ -240,45 +283,45 @@ export function AuthScreen({
         </div>
       ) : null}
 
-      <main className="wc-auth-panel">
+      <main className="wc-auth-panel" data-mode={effectiveMode} inert={screening}>
         <div className="wc-auth-intro">
-          <strong>{effectiveMode === "login" ? "登录你的创作空间" : "创建纬线账号"}</strong>
-          <p>
-            {effectiveMode === "login"
-              ? "打开画布，继续上一次的灵感。"
-              : "保存创意，与社区分享你的作品。"}
-          </p>
+          <h1>{isLogin ? "欢迎回来" : "创建账号"}</h1>
+          <p>{isLogin ? "登录你的创作空间" : "开启你的创作空间"}</p>
         </div>
 
         {capabilities.registration === "native" ? (
           <div
             className="wc-auth-tabs"
-            data-mode={effectiveMode}
             role="tablist"
             aria-label="账号方式"
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const next =
+                event.key === "Home"
+                  ? "login"
+                  : event.key === "End" || isLogin
+                    ? "register"
+                    : "login";
+              switchMode(next);
+              event.currentTarget.querySelector<HTMLButtonElement>(`#wc-auth-tab-${next}`)?.focus();
+            }}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={effectiveMode === "login"}
-              onClick={() => {
-                setFormError(null);
-                setMode("login");
-              }}
-            >
-              登录
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={effectiveMode === "register"}
-              onClick={() => {
-                setFormError(null);
-                setMode("register");
-              }}
-            >
-              注册
-            </button>
+            {(["login", "register"] as const).map((item) => (
+              <button
+                type="button"
+                key={item}
+                role="tab"
+                id={`wc-auth-tab-${item}`}
+                aria-controls="wc-auth-fields"
+                aria-selected={item === effectiveMode}
+                tabIndex={item === effectiveMode ? 0 : -1}
+                disabled={pending}
+                onClick={() => switchMode(item)}
+              >
+                {item === "login" ? "登录" : "注册"}
+              </button>
+            ))}
           </div>
         ) : null}
 
@@ -308,121 +351,131 @@ export function AuthScreen({
           </div>
         ) : null}
 
-        <form className="wc-auth-form" onSubmit={(event) => void submitIdentity(event)}>
-          {effectiveMode === "register" ? (
-            <label htmlFor="wc-auth-display-name">
-              <span>昵称</span>
-              <div className="wc-auth-input-shell">
-                <UserRoundPen aria-hidden="true" />
-                <input
-                  id="wc-auth-display-name"
-                  value={displayName}
-                  maxLength={20}
-                  autoComplete="nickname"
-                  onChange={(event) => {
-                    setDisplayName(event.target.value);
-                    setFormError(null);
-                  }}
-                  placeholder="选填，2-20 字"
-                />
-              </div>
-            </label>
-          ) : null}
-          <label htmlFor="wc-auth-email">
-            <span>邮箱</span>
+        <form
+          className="wc-auth-form"
+          id="wc-auth-fields"
+          role={capabilities.registration === "native" ? "tabpanel" : undefined}
+          aria-labelledby={
+            capabilities.registration === "native" ? `wc-auth-tab-${effectiveMode}` : undefined
+          }
+          onSubmit={(event) => void submitIdentity(event)}
+        >
+          {!isLogin ? (
             <div className="wc-auth-input-shell">
-              <Mail aria-hidden="true" />
-              {/* type=text + inputMode=email：不启用浏览器邮箱格式校验，
-                  允许本地测试账号 admin（非邮箱格式）直接登录；线上只可能是邮箱，
-                  格式检查在提交时按 contracts 的 schema 做。 */}
+              <UserRoundPen aria-hidden="true" />
               <input
-                id="wc-auth-email"
-                type="text"
-                inputMode="email"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                required
-                maxLength={254}
-                value={email}
-                autoFocus
-                autoComplete="email"
+                id="wc-auth-display-name"
+                value={displayName}
+                maxLength={20}
+                autoComplete="nickname"
                 onChange={(event) => {
-                  setEmail(event.target.value);
+                  setDisplayName(event.target.value);
                   setFormError(null);
                 }}
-                placeholder={capabilities.devTestAccount ? "账号或邮箱" : "邮箱地址"}
+                placeholder="选填，2–20 字"
               />
+              <label htmlFor="wc-auth-display-name">昵称</label>
             </div>
-          </label>
-          <label htmlFor="wc-auth-password">
-            <span>密码</span>
+          ) : null}
+          <div className="wc-auth-input-shell">
+            <Mail aria-hidden="true" />
+            {/* type=text + inputMode=email：不启用浏览器邮箱格式校验，
+                  允许本地测试账号 admin（非邮箱格式）直接登录；线上只可能是邮箱，
+                  格式检查在提交时按 contracts 的 schema 做。 */}
+            <input
+              id="wc-auth-email"
+              type="text"
+              inputMode="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              required
+              maxLength={254}
+              value={email}
+              autoFocus={window.matchMedia("(pointer: fine)").matches}
+              autoComplete="email"
+              onChange={(event) => {
+                setEmail(event.target.value);
+                setFormError(null);
+              }}
+              placeholder={capabilities.devTestAccount ? "请输入账号或邮箱" : "请输入邮箱地址"}
+            />
+            <label htmlFor="wc-auth-email">
+              {capabilities.devTestAccount ? "账号或邮箱" : "邮箱"}
+            </label>
+          </div>
+          <div className="wc-auth-input-shell">
+            <LockKeyhole aria-hidden="true" />
+            <input
+              id="wc-auth-password"
+              type={showPassword ? "text" : "password"}
+              required
+              minLength={effectiveMode === "register" ? 10 : 1}
+              maxLength={128}
+              value={password}
+              autoComplete={effectiveMode === "login" ? "current-password" : "new-password"}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                setFormError(null);
+              }}
+              placeholder={isLogin ? "请输入密码" : "至少 10 位"}
+            />
+            <label htmlFor="wc-auth-password">密码</label>
+            <button
+              type="button"
+              className="wc-auth-password-toggle"
+              aria-label={showPassword ? "隐藏输入内容" : "显示输入内容"}
+              title={showPassword ? "隐藏密码" : "显示密码"}
+              onClick={() => setShowPassword((visible) => !visible)}
+            >
+              {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+            </button>
+          </div>
+          {!isLogin ? (
             <div className="wc-auth-input-shell">
               <LockKeyhole aria-hidden="true" />
               <input
-                id="wc-auth-password"
-                aria-label="密码"
+                id="wc-auth-password-confirm"
                 type={showPassword ? "text" : "password"}
                 required
-                minLength={effectiveMode === "register" ? 10 : 1}
+                minLength={10}
                 maxLength={128}
-                value={password}
-                autoComplete={effectiveMode === "login" ? "current-password" : "new-password"}
+                value={confirmPassword}
+                autoComplete="new-password"
                 onChange={(event) => {
-                  setPassword(event.target.value);
+                  setConfirmPassword(event.target.value);
                   setFormError(null);
                 }}
-                placeholder={effectiveMode === "register" ? "至少 10 位" : "请输入密码"}
+                placeholder="再次输入密码"
               />
-              <button
-                type="button"
-                className="wc-auth-password-toggle"
-                aria-label={showPassword ? "隐藏输入内容" : "显示输入内容"}
-                title={showPassword ? "隐藏密码" : "显示密码"}
-                onClick={() => setShowPassword((visible) => !visible)}
-              >
-                {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-              </button>
+              <label htmlFor="wc-auth-password-confirm">确认密码</label>
             </div>
-          </label>
-          {effectiveMode === "register" ? (
-            <label htmlFor="wc-auth-password-confirm">
-              <span>确认密码</span>
-              <div className="wc-auth-input-shell">
-                <LockKeyhole aria-hidden="true" />
-                <input
-                  id="wc-auth-password-confirm"
-                  aria-label="确认密码"
-                  type={showPassword ? "text" : "password"}
-                  required
-                  minLength={10}
-                  maxLength={128}
-                  value={confirmPassword}
-                  autoComplete="new-password"
-                  onChange={(event) => {
-                    setConfirmPassword(event.target.value);
-                    setFormError(null);
-                  }}
-                  placeholder="再次输入密码"
-                />
-              </div>
-            </label>
           ) : (
-            <label className="wc-auth-remember" htmlFor="wc-auth-remember-check">
-              <input
-                id="wc-auth-remember-check"
-                type="checkbox"
-                checked={remember}
-                onChange={(event) => setRemember(event.target.checked)}
-              />
-              <span className="wc-auth-remember-box" aria-hidden="true">
-                <Check />
-              </span>
-              <span className="wc-auth-remember-text">
-                <KeyRound aria-hidden="true" />
-                在此设备记住账号和密码
-              </span>
-            </label>
+            <div className="wc-auth-options">
+              <label className="wc-auth-remember" htmlFor="wc-auth-remember-check">
+                <input
+                  id="wc-auth-remember-check"
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(event) => setRemember(event.target.checked)}
+                />
+                <span className="wc-auth-remember-box" aria-hidden="true">
+                  <Check />
+                </span>
+                <span>记住账号和密码</span>
+              </label>
+              {capabilities.passwordResetUrl ? (
+                <a
+                  className="wc-auth-link"
+                  href={capabilities.passwordResetUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {capabilities.registration === "external" ? "找回密码" : "忘记密码？"}
+                  <ArrowUpRight aria-hidden="true" />
+                </a>
+              ) : null}
+            </div>
           )}
 
           {verificationEmail ? (
@@ -441,58 +494,18 @@ export function AuthScreen({
           <button
             type="submit"
             className="wc-auth-submit"
-            disabled={busy || status === "loading" || capabilities.registration === "disabled"}
+            disabled={pending || !capabilities.available}
           >
-            {busy || status === "loading" ? (
+            <span>{isLogin ? "进入画布" : "创建账号"}</span>
+            {pending ? (
               <LoaderCircle className="is-spinning" aria-hidden="true" />
             ) : (
               <ArrowRight aria-hidden="true" />
             )}
-            <span>{effectiveMode === "login" ? "进入画布" : "创建账号"}</span>
           </button>
 
-          {capabilities.registration === "external" ? (
-            <div className="wc-auth-external">
-              <span>注册与密码找回在官网完成</span>
-              <div>
-                {capabilities.registrationUrl ? (
-                  <a
-                    className="wc-auth-link"
-                    href={capabilities.registrationUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    注册账号
-                    <ExternalLink aria-hidden="true" />
-                  </a>
-                ) : null}
-                {capabilities.passwordResetUrl ? (
-                  <a
-                    className="wc-auth-link"
-                    href={capabilities.passwordResetUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    找回密码
-                    <ExternalLink aria-hidden="true" />
-                  </a>
-                ) : null}
-              </div>
-            </div>
-          ) : capabilities.registration === "disabled" ? (
+          {capabilities.registration === "disabled" && capabilities.available ? (
             <p className="wc-auth-note">当前部署暂不开放注册，请使用已有账号登录。</p>
-          ) : effectiveMode === "login" && capabilities.passwordResetUrl ? (
-            <div className="wc-auth-external">
-              <a
-                className="wc-auth-link"
-                href={capabilities.passwordResetUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                忘记密码？
-                <ExternalLink aria-hidden="true" />
-              </a>
-            </div>
           ) : null}
           {status === "unavailable" ? (
             <button
@@ -508,12 +521,24 @@ export function AuthScreen({
         {mandatory ? (
           <button
             type="button"
-            className="wc-auth-submit wc-auth-submit--guest"
+            className="wc-auth-guest"
             onClick={() => (onGuest ? onGuest() : onStart ? onStart() : close())}
           >
-            <ArrowRight aria-hidden="true" />
-            <span>游客访问，免登录进入</span>
+            游客访问
           </button>
+        ) : null}
+        {capabilities.registration === "external" && capabilities.registrationUrl ? (
+          <p className="wc-auth-external">
+            还没有账号？
+            <a
+              className="wc-auth-link"
+              href={capabilities.registrationUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              注册账号 <ArrowUpRight aria-hidden="true" />
+            </a>
+          </p>
         ) : null}
       </main>
     </div>

@@ -370,6 +370,25 @@ so 50 credits per call) or as one request when the entry is request-priced.
 For the Chinese id, the equivalent request uses the exact public value
 `Midjourney v8.2 高速`; do not translate or normalize the model string.
 
+### Midjourney-全系列 (versioned Imagine)
+
+This single live-catalog id is an ordinary image-generation route, not a
+follow-up task. The hosted overlay removes only its unsupported optional
+`personalize` JSON profile before strict parsing. The Imagine projection keeps
+text, image references and declared creative controls, not actions, parent ids
+or raw provider URLs. An unsupported mandatory field makes the row ineligible.
+Use the published `size` enum as the public aspect ratio. A single request
+(`quantity: 1`, provider `n: 1`) delivers four images; do not multiply a
+request price by four.
+
+The UI presents the two mutually exclusive string enums as one edition
+control. Store and quote exactly one native field: `version` or `niji_version`.
+Apply the published MJ default only in the absence of the alternate field.
+The provider-neutral envelope always has `version: "image.v1"`; the actual
+selection belongs inside `options`. Both provider paths must project that
+selection back to the corresponding upstream field. Upgrade the hosted
+relay before enabling the row, or the previous relay can discard the choice.
+
 ## Server catalog normalization boundary
 
 The server adapter may inject reviewed fallback entries when the upstream

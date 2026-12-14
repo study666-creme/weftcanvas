@@ -75,16 +75,15 @@ import {
   defaultModelParameters,
   fixedMultiOutputImageCount,
   generationRequestQuantity,
+  generationParameterControls,
   isModelBoundTextParameter,
-  isModelCompatibilityParameterHidden,
-  isModelInternalParameter,
-  isModelMediaReferenceParameter,
   isUserFacingParameter,
   quoteTokenFields,
   reconcileModelParameters,
   removeModelParameter,
   setExclusiveParameter,
 } from "../lib/generation-config";
+import { controlValue, mergeDraftParameters } from "../lib/image-version-control";
 import { validateImageBlob, validateMediaBlob } from "../lib/media-validation";
 import { inferMaterialKind } from "../lib/media-kind";
 import { cacheServerMedia, queueServerMediaCache } from "../lib/media-store";
@@ -138,7 +137,6 @@ import {
   GenerationParameterField,
   boundedDurationOptions,
   generationParameterDisplayValue,
-  generationParameterScalarOptions,
   isGenerationParameterLocked,
   normalizeBoundedDurationValue,
 } from "./generation-parameter-field";
@@ -510,17 +508,13 @@ export function DirectGenerationStudio({
   );
   const editableParameters = useMemo(
     () =>
-      model?.parameters.filter(
+      generationParameterControls(model).filter(
         (parameter) =>
-          !isModelBoundTextParameter(model, parameter) &&
-          !isModelInternalParameter(parameter) &&
-          !isModelMediaReferenceParameter(model, parameter) &&
-          !isModelCompatibilityParameterHidden(model, parameter) &&
           // 工作台面向需要精确控制出图规格的用户，分辨率与尺寸参数要可选；
           // 节点画布的简化入口仍然隐藏它们。
           isUserFacingParameter(parameter, { exposeDimensions: true }) &&
           !(modality === "image" && isOutputParameter(parameter)),
-      ) ?? [],
+      ),
     [model, modality],
   );
   // 视频 token 模型（Seedance）的 token 用量由上游按帧数/分辨率决定，
@@ -537,7 +531,7 @@ export function DirectGenerationStudio({
     editableParameters.some(
       (parameter) =>
         parameter.required &&
-        !hasParameterValue(draft.parameters[parameter.name] ?? parameter.default),
+        !hasParameterValue(controlValue(parameter, draft.parameters) ?? parameter.default),
     ),
   );
   const promptMissing = promptRequired && !draft.prompt.trim();
@@ -2091,26 +2085,15 @@ export function DirectGenerationStudio({
                     </div>
                   ) : null}
                   {editableParameters.map((parameter) => {
+                    const selected = controlValue(parameter, draft.parameters);
                     // 短枚举用芯片平铺；长枚举（TTS 的 30 个音色）回落成下拉，
                     // 否则参数区会被一行几十个按钮撑爆。
-                    const chipOptions = supportsInlineOptionChips(
-                      parameter,
-                      draft.parameters[parameter.name],
-                    )
-                      ? generationParameterScalarOptions(
-                          parameter,
-                          generationParameterDisplayValue(
-                            parameter,
-                            draft.parameters[parameter.name],
-                          ),
-                        )
-                      : null;
-                    if (chipOptions) {
+                    if (supportsInlineOptionChips(parameter, selected)) {
                       return (
                         <ParameterChips
                           key={`${model?.id ?? "model"}:${parameter.name}`}
                           parameter={parameter}
-                          value={draft.parameters[parameter.name]}
+                          value={selected}
                           disabled={locked}
                           onChange={(value) => updateParameter(parameter.name, value)}
                         />
@@ -2121,7 +2104,7 @@ export function DirectGenerationStudio({
                         <DurationChips
                           key={`${model?.id ?? "model"}:${parameter.name}`}
                           parameter={parameter}
-                          value={draft.parameters[parameter.name]}
+                          value={selected}
                           disabled={locked}
                           onChange={(value) => updateParameter(parameter.name, value)}
                         />
@@ -2131,7 +2114,7 @@ export function DirectGenerationStudio({
                       <GenerationParameterField
                         key={`${model?.id ?? "model"}:${parameter.name}`}
                         parameter={parameter}
-                        value={draft.parameters[parameter.name]}
+                        value={selected}
                         disabled={locked}
                         boundedDuration={modality === "video"}
                         onChange={(value) => updateParameter(parameter.name, value)}
@@ -3240,7 +3223,7 @@ function readInitialParameterValues() {
 }
 
 function createDraft(sessionDraft: PersistedDirectDraft | null): DirectDraft {
-  const parameters = { ...(sessionDraft?.parameters ?? {}), ...readInitialParameterValues() };
+  const parameters = mergeDraftParameters(sessionDraft?.parameters, readInitialParameterValues());
   return {
     prompt: readInitialPromptParam() || sessionDraft?.prompt || "",
     modelId: readInitialModelParam() || sessionDraft?.modelId || "",

@@ -27,6 +27,7 @@ import { useIdentityStore } from "../state/identity-store";
 import type { DirectModality } from "./direct-generation-studio";
 import { CategorizedModelSelect } from "./categorized-model-select";
 import { GenerationParameterField } from "./generation-parameter-field";
+import { controlValue } from "../lib/image-version-control";
 
 const MODES: { value: DirectModality; label: string; icon: typeof ImageIcon }[] = [
   { value: "image", label: "图片生成", icon: ImageIcon },
@@ -486,7 +487,7 @@ export function EntryGate({
                             <GenerationParameterField
                               key={`${model?.id ?? "model"}:${parameter.name}`}
                               parameter={parameter}
-                              value={parameters[parameter.name]}
+                              value={controlValue(parameter, parameters)}
                               disabled={false}
                               boundedDuration={mode === "video"}
                               onChange={(value) => setParameter(parameter.name, value)}

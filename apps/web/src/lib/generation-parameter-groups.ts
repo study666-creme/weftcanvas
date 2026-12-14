@@ -1,11 +1,6 @@
 import type { ModelModality, ModelParameter, PublicModel } from "@weftcanvas/contracts";
 
-import {
-  isModelBoundTextParameter,
-  isModelCompatibilityParameterHidden,
-  isModelInternalParameter,
-  isModelMediaReferenceParameter,
-} from "./generation-config";
+import { generationParameterControls } from "./generation-config";
 
 const QUICK_PARAMETER_LIMIT = 5;
 
@@ -48,12 +43,8 @@ export type GenerationParameterGroups = {
 };
 
 export function partitionGenerationParameters(model: PublicModel): GenerationParameterGroups {
-  const visibleParameters = model.parameters.filter(
+  const visibleParameters = generationParameterControls(model).filter(
     (parameter) =>
-      !isModelBoundTextParameter(model, parameter) &&
-      !isModelInternalParameter(parameter) &&
-      !isModelMediaReferenceParameter(model, parameter) &&
-      !isModelCompatibilityParameterHidden(model, parameter) &&
       // 参考视频时长是「配套声明」，由素材实测推导后随请求提交，不是创作参数。
       // 它漏进「更多参数」时会渲染成一个空输入框，用户以为必须手填——填错就是
       // 一句「请求参数无效」。分辨率/时长等真正可调的参数不受影响。
@@ -62,6 +53,12 @@ export function partitionGenerationParameters(model: PublicModel): GenerationPar
   const priorityByName = new Map(
     QUICK_PARAMETER_PRIORITY[model.modality].map((name, priority) => [name, priority]),
   );
+  if (
+    visibleParameters.some(
+      (p) => p.name === "version" && p.mutuallyExclusiveWith.includes("niji_version"),
+    )
+  )
+    priorityByName.set("version", -1);
   const groupByName = new Map(
     QUICK_PARAMETER_GROUPS.flatMap((group) => group.map((name) => [name, group] as const)),
   );

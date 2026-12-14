@@ -124,7 +124,14 @@ function normalizeParameters(model: PublicModel, submitted: Record<string, unkno
         throw new QuoteValidationError("FIXED_PARAMETER", `${parameter.label}是固定参数，不能修改`);
       }
       value = parameter.fixed;
-    } else if (provided === undefined && parameter.default !== undefined) {
+    } else if (
+      provided === undefined &&
+      parameter.default !== undefined &&
+      // An explicit alternate selector takes precedence over an optional
+      // default (e.g. Niji instead of MJ). Two explicit values still conflict.
+      (parameter.required ||
+        !parameter.mutuallyExclusiveWith.some((name) => submitted[name] !== undefined))
+    ) {
       value = parameter.default;
     }
     if (value === undefined) {

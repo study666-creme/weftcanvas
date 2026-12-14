@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { authFilmReel, authFilmsHaveCompact, authFilmsHaveSound } from "../src/lib/auth-film-reel";
 import { expect, test } from "./zero-cost-test";
 import { seedStarterCanvas } from "./starter-canvas.fixture";
 
@@ -61,13 +62,23 @@ test("guest entry, workbench tabs and canvas share one live application and pale
   await expect(root(page)).toHaveAttribute("data-qa-session", "first");
 });
 
+async function useFilmConnection(page: Page, downlink = 10, saveData = false) {
+  await page.addInitScript(
+    ({ downlink, saveData }) => {
+      Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 });
+      Object.defineProperty(navigator, "deviceMemory", { value: 8 });
+      Object.defineProperty(navigator, "connection", {
+        value: Object.assign(new EventTarget(), { effectiveType: "4g", downlink, saveData }),
+      });
+    },
+    { downlink, saveData },
+  );
+}
+
 test("login holds one HD decoder, pauses, skips and advances without replaying a segment", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 });
-    Object.defineProperty(navigator, "deviceMemory", { value: 8 });
-  });
+  await useFilmConnection(page);
   await page.goto("/?view=login");
   const video = page.locator("video.wc-auth-film");
   await expect(video).toHaveCount(1);
@@ -100,6 +111,131 @@ test("login holds one HD decoder, pauses, skips and advances without replaying a
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(video).toHaveCount(0);
   await expect(page.locator(".wc-auth-film-poster")).toBeVisible();
+});
+
+test("login refreshes exhaust the reel even below the compact bitrate", async ({ page }) => {
+  await useFilmConnection(page, 1.8);
+  const movies: string[] = [];
+  page.on("request", (req) => {
+    if (/\/film\/.*\.(mp4|webm)/.test(req.url())) movies.push(req.url());
+  });
+  const titles: string[] = [];
+  await page.goto("/?view=login");
+  for (let i = 0; i <= authFilmReel.length; i++) {
+    if (i) await page.reload();
+    await expect(page.locator(".wc-auth-film-poster")).toHaveJSProperty("naturalWidth", 1920);
+    const title = await page.locator(".wc-auth-film-title strong").innerText();
+    expect(title).not.toBe(titles.at(-1));
+    titles.push(title);
+  }
+  expect(new Set(titles.slice(0, -1)).size).toBe(authFilmReel.length);
+  expect(movies).toEqual([]);
+});
+
+test("watching the uncut frame keeps the login draft and respects explicit sound choices", async ({
+  page,
+}) => {
+  await useFilmConnection(page);
+  await page.goto("/?view=login");
+  const film = page.locator("video.wc-auth-film");
+  const form = page.locator(".wc-auth-panel");
+  const email = form.locator("input[inputmode=email]");
+  const password = form.locator("input[autocomplete=current-password]");
+  await expect(film).toHaveClass(/is-ready/);
+  await expect(film).toHaveJSProperty("muted", true);
+  await email.fill("draft@example.test");
+  await password.fill("not-submitted");
+  await expect(film).toHaveJSProperty("muted", true);
+  const watch = page.getByRole("button", { name: /看全片/ });
+  const sound = page.getByRole("button", { name: "开启声音" });
+  await expect(sound).toHaveCount(authFilmsHaveSound ? 1 : 0);
+  if (authFilmsHaveSound) {
+    await sound.click();
+    await expect(film).toHaveJSProperty("muted", false);
+    const previous = await film.getAttribute("src");
+    await page.getByRole("button", { name: "下一段背景" }).click();
+    await expect(film).not.toHaveAttribute("src", previous!);
+    await expect(film).toHaveClass(/is-ready/);
+    await expect(film).toHaveJSProperty("muted", false);
+    await page.getByRole("button", { name: "静音", exact: true }).click();
+  }
+  await film.evaluate((v: HTMLVideoElement) => {
+    v.currentTime = 6;
+  });
+  await watch.click();
+  await expect(form).toHaveAttribute("inert", "");
+  await expect(form).toBeHidden();
+  await expect(film).toHaveCount(1);
+  await expect(film).toHaveCSS("object-fit", "contain");
+  await expect(film).toHaveJSProperty("muted", !authFilmsHaveSound);
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeLessThan(4);
+  const transport = page.getByRole("group", { name: "背景短片" });
+  await expect(transport).toHaveCSS("opacity", "0");
+  await expect(page.locator(".wc-auth-veil")).toHaveCSS("opacity", "0");
+  await page.mouse.move(240, 150);
+  await expect(transport).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Escape");
+  await expect(watch).toBeFocused();
+  await expect(film).toHaveJSProperty("muted", true);
+  await expect(email).toHaveValue("draft@example.test");
+  await expect(password).toHaveValue("not-submitted");
+  await expect(email).toBeEditable();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await watch.click();
+  await page.getByRole("button", { name: "返回登录" }).click();
+  await expect(form).toBeVisible();
+  await expect(email).toHaveValue("draft@example.test");
+});
+
+test("a constrained connection fetches only one lightweight movie, never its full-size twin", async ({
+  page,
+}) => {
+  await useFilmConnection(page, 3.6);
+  const movies = new Set<string>();
+  page.on("request", (req) => {
+    if (/\/film\/.*\.(mp4|webm)/.test(req.url())) movies.add(req.url());
+  });
+  await page.goto("/?view=login");
+  const film = page.locator("video.wc-auth-film");
+  await expect(film).toHaveClass(/is-ready/);
+  await expect(film).toHaveJSProperty("videoHeight", authFilmsHaveCompact ? 720 : 1080);
+  expect(movies.size).toBe(1);
+  expect([...movies][0]!.includes("-720.")).toBe(authFilmsHaveCompact);
+  await expect(page.locator('input[inputmode="email"]')).toBeEditable();
+});
+
+test("sustained frame loss sheds work at a cut before falling back to a still", async ({
+  page,
+}) => {
+  await useFilmConnection(page);
+  await page.goto("/?view=login");
+  const film = page.locator("video.wc-auth-film");
+  const transport = page.getByRole("group", { name: "背景短片" });
+  const simulateMissedFrames = async () => {
+    await expect(film).toHaveJSProperty("paused", false);
+    await film.evaluate((v: HTMLVideoElement) => {
+      let frames = 300;
+      Object.defineProperty(v, "getVideoPlaybackQuality", {
+        value: () => ({ totalVideoFrames: (frames += 48), droppedVideoFrames: frames / 2 }),
+      });
+      for (let i = 0; i < 4; i++) v.dispatchEvent(new Event("timeupdate"));
+    });
+  };
+  await expect(film).toHaveClass(/is-ready/);
+  await simulateMissedFrames();
+  if (authFilmsHaveCompact) {
+    await expect(transport).toHaveAttribute("data-playback", "hd");
+    await page.getByRole("button", { name: "下一段背景" }).click();
+    await expect(transport).toHaveAttribute("data-playback", "compact");
+    await expect(film).toHaveClass(/is-ready/);
+    await simulateMissedFrames();
+  }
+  await expect(transport).toHaveAttribute("data-playback", "overloaded");
+  await expect(film).toHaveCount(0);
+  await expect(page.locator('input[inputmode="email"]')).toBeEditable();
+  await page.getByRole("button", { name: "播放背景", exact: true }).click();
+  await expect(film).toHaveJSProperty("muted", true);
+  await expect(film).toHaveJSProperty("paused", false);
 });
 
 test("the mobile product tour is public and prepares a draft without running a model", async ({
@@ -140,14 +276,33 @@ test("motion and data savers download only the first high-resolution still", asy
   const poster = page.locator(".wc-auth-film-poster");
   await expect(poster).toBeVisible();
   await expect(poster).toHaveJSProperty("naturalWidth", 1920);
-  await page.addInitScript(() =>
-    Object.defineProperty(navigator, "connection", { value: { saveData: true } }),
-  );
+  await useFilmConnection(page, 3, true);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.reload();
   await expect(poster).toBeVisible();
   await expect(page.locator("video.wc-auth-film")).toHaveCount(0);
   expect(movies).toEqual([]);
+  await page.getByRole("button", { name: /看全片/ }).click();
+  const film = page.locator("video.wc-auth-film");
+  await expect(film).toHaveClass(/is-ready/);
+  await expect(film).toHaveJSProperty("videoHeight", authFilmsHaveCompact ? 720 : 1080);
+  await page.evaluate(() => {
+    (navigator as Navigator & { connection: EventTarget }).connection.dispatchEvent(
+      new Event("change"),
+    );
+  });
+  await expect(page.getByRole("button", { name: "返回登录" })).toBeVisible();
+  const src = await film.getAttribute("src");
+  await film.evaluate((v: HTMLVideoElement) => {
+    v.currentTime = v.duration - 0.1;
+  });
+  await expect(page.getByRole("button", { name: "继续播放背景" })).toBeVisible();
+  await expect(film).toHaveAttribute("src", src!);
+  await page.getByRole("button", { name: "继续播放背景" }).click();
+  await expect(film).toHaveJSProperty("paused", false);
+  await page.getByRole("button", { name: "返回登录" }).click();
+  await expect(page.locator("video.wc-auth-film")).toHaveCount(0);
+  await expect(page.locator(".wc-auth-panel")).toBeVisible();
 });
 
 test("orbit applies all nine slots, restores a custom mix, and keeps independent edits", async ({
@@ -262,10 +417,7 @@ test("body drop previews and commits to the measured port, then undo removes onl
 test("both video sources failing leaves a usable still, next control and login form", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 });
-    Object.defineProperty(navigator, "deviceMemory", { value: 8 });
-  });
+  await useFilmConnection(page);
   const requests: string[] = [];
   await page.route(/\/film\/.+\.(mp4|webm)$/, (route) => {
     requests.push(route.request().url());

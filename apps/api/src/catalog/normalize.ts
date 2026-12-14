@@ -53,6 +53,9 @@ export type ParsedSourceCatalog = ReturnType<typeof sourceCatalogSchema.parse>;
 export type CatalogCompatibilityOverlay = {
   /** overlay 的策展规则变化时递增，让带 overlay 的快照独立失效。 */
   versionOffset?: number;
+  /** Optional source adaptation before strict row validation. The result still
+   * has to pass the same schema and endpoint checks as an unmodified row. */
+  prepareSourceModel?(model: Record<string, unknown>): Record<string, unknown> | null;
   /** 向解析后的 source 注入上游缺失、站点仍提供的兼容模型。 */
   addKnownModels?(
     source: ParsedSourceCatalog,
@@ -951,7 +954,13 @@ function sanitizeSourceCatalog(value: unknown, overlay?: CatalogCompatibilityOve
   if (!isRecord(source)) return source;
   const sanitizedModels = Array.isArray(source.models)
     ? source.models
-        .map(sanitizeSourceModel)
+        .map((model) =>
+          sanitizeSourceModel(
+            isRecord(model) && overlay?.prepareSourceModel
+              ? overlay.prepareSourceModel(model)
+              : model,
+          ),
+        )
         .filter((model): model is Record<string, unknown> => model !== null)
     : source.models;
   const models = Array.isArray(sanitizedModels)

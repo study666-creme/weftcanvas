@@ -46,14 +46,12 @@ describe("白天模式背景整治", () => {
 });
 
 describe("登录页输入框", () => {
-  it("autofill 就地钉死深底浅字，不继承主题令牌", () => {
-    // 全局 autofill 规则用 --wc-surface-muted：白天模式那是浅色，会在深色登录页
-    // 里画出一个亮白方块 + 深字——也就是"输入框还是浏览器原始框"。
+  it("autofill 沿用登录页文字和半透明底色，不出现浏览器的色块", () => {
     expect(AUTH_SCREEN).toMatch(
-      /\.wc-auth-input-shell > input:-webkit-autofill[\s\S]{0,400}-webkit-text-fill-color/,
+      /\.wc-auth-input-shell > input:-webkit-autofill[\s\S]{0,400}-webkit-text-fill-color:\s*var\(--auth-foreground\)/,
     );
     expect(AUTH_SCREEN).toMatch(
-      /\.wc-auth-input-shell > input:-webkit-autofill[\s\S]{0,400}box-shadow:\s*0 0 0 1000px/,
+      /\.wc-auth-input-shell > input:-webkit-autofill[\s\S]{0,400}box-shadow:\s*0 0 0 1000px transparent/,
     );
   });
 });

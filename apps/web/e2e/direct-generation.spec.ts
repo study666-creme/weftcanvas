@@ -488,6 +488,148 @@ test("the home page keeps the studio out of the first screen and pins the genera
   );
 });
 
+function imagineModel() {
+  const image = model("image");
+  const id = "Midjourney-全系列";
+  return {
+    ...image,
+    id,
+    label: id,
+    output: { ...image.output, minCount: 4, maxCount: 4 },
+    pricing: { ...image.pricing, unit: "request" },
+    parameters: [
+      image.parameters[0]!,
+      {
+        name: "version",
+        label: "MJ 版本",
+        type: "string",
+        required: false,
+        default: "8.2",
+        options: ["5", "5.1", "5.2", "6", "6.1", "7", "8", "8.1", "8.2"],
+        mutuallyExclusiveWith: ["niji_version"],
+      },
+      {
+        name: "niji_version",
+        label: "Niji 版本",
+        type: "string",
+        required: false,
+        options: ["5", "6", "7", "8"],
+        mutuallyExclusiveWith: ["version"],
+      },
+      {
+        name: "aspect_ratio",
+        label: "画面比例",
+        type: "string",
+        required: false,
+        default: "auto",
+        options: ["auto", "1:1", "16:9"],
+        mutuallyExclusiveWith: [],
+      },
+      image.parameters[1]!,
+      {
+        name: "n",
+        label: "调用次数",
+        type: "integer",
+        required: false,
+        fixed: 1,
+        mutuallyExclusiveWith: [],
+      },
+    ],
+  } as ReturnType<typeof model>;
+}
+
+test("one Imagine edition picker quotes and submits only the chosen native field", async ({
+  page,
+}) => {
+  const image = imagineModel();
+  const api = await mockDirectApis(page, { image: [image] });
+  await page.goto("/generate/image");
+  const editions = page.getByRole("group", { name: "模型版本", exact: true });
+  const edition = (name: string) => editions.getByRole("radio", { name, exact: true });
+  await expect(editions.getByRole("radio")).toHaveCount(13);
+  await expect(edition("MJ 8.2")).toBeChecked();
+  await page.locator(".wc-direct-studio textarea:visible").first().fill("夏日列车");
+  await edition("Niji 8").click();
+  await expect(edition("Niji 8")).toBeChecked();
+  await expect(edition("MJ 8.2")).not.toBeChecked();
+  const quote = () => api.readQuoteRequest()?.parameters;
+  await expect.poll(quote).toMatchObject({ niji_version: "8" });
+  expect(quote()).not.toHaveProperty("version");
+  await edition("MJ 6.1").click();
+  await expect.poll(quote).toMatchObject({ version: "6.1" });
+  expect(quote()).not.toHaveProperty("niji_version");
+  await edition("Niji 7").click();
+  await expect.poll(quote).toMatchObject({ niji_version: "7" });
+  await page.getByRole("button", { name: "生成", exact: true }).click();
+  await expect.poll(api.readSubmission).toMatchObject({
+    modelId: image.id,
+    quantity: 1,
+    parameters: { niji_version: "7" },
+  });
+  expect(api.readSubmission()?.parameters).not.toHaveProperty("version");
+});
+
+test("the home Imagine picker hands Niji to a workbench with a saved MJ draft", async ({
+  page,
+}) => {
+  const image = imagineModel();
+  const api = await mockDirectApis(page, { image: [image] });
+  await skipOnboardingTour(page);
+  await page.goto("/generate/image");
+  const editions = page.getByRole("group", { name: "模型版本", exact: true });
+  await editions.getByRole("radio", { name: "MJ 6.1", exact: true }).click();
+  await expect(editions.getByRole("radio", { name: "MJ 6.1", exact: true })).toBeChecked();
+  await page.goto("/");
+  const picker = page.getByRole("button", { name: "模型版本", exact: true });
+  await picker.click();
+  const choices = page.getByRole("listbox", { name: "模型版本" });
+  await choices.getByRole("option", { name: "Niji 5", exact: true }).click();
+  await expect(picker).toContainText("Niji 5");
+  await page.locator(".wc-home-composer-prompt").fill("纸飞机越过城市");
+  await page.getByRole("button", { name: "生成图片", exact: true }).click();
+  await expect(editions.getByRole("radio", { name: "Niji 5", exact: true })).toBeChecked();
+  await expect.poll(api.readSubmission).toMatchObject({
+    modelId: image.id,
+    quantity: 1,
+    parameters: { niji_version: "5" },
+  });
+  expect(api.readSubmission()?.parameters).not.toHaveProperty("version");
+});
+
+test("canvas image nodes quote one Imagine request and retain the selected edition", async ({
+  page,
+}) => {
+  const api = await mockDirectApis(page, { image: [imagineModel()] });
+  await skipOnboardingTour(page);
+  await page.goto("/canvas");
+  await page.getByRole("button", { name: "添加节点", exact: true }).click();
+  await page.getByRole("menuitem", { name: "添加图片节点" }).click();
+  const node = page.locator('.wc-node-wrap[data-node-kind="image"] .wc-node-drag-strip');
+  await node.click();
+  await page.locator(".wc-node-prompt-editor").fill("晨雾里的高架桥");
+  const panel = page.locator('.wc-generation-panel--embedded[data-generation-modality="image"]');
+  const edition = panel.getByRole("button", { name: "模型版本", exact: true });
+  await expect(edition).toContainText("MJ 8.2");
+  await expect(panel.getByLabel("出图张数")).toHaveText("4 张");
+  await edition.click();
+  const list = page.getByRole("listbox", { name: "模型版本" });
+  await expect(list.getByRole("option")).toHaveCount(13);
+  await list.getByRole("option", { name: "Niji 6", exact: true }).click();
+  await expect(edition).toContainText("Niji 6");
+  await expect.poll(api.readQuoteRequest).toMatchObject({
+    quantity: 1,
+    parameters: { niji_version: "6", n: 1 },
+  });
+  expect(api.readQuoteRequest()?.parameters).not.toHaveProperty("version");
+  await page.reload();
+  await node.click();
+  await expect(edition).toContainText("Niji 6");
+  await edition.click();
+  await list.getByRole("option", { name: "MJ 5.2", exact: true }).click();
+  await expect.poll(api.readQuoteRequest).toMatchObject({ parameters: { version: "5.2" } });
+  expect(api.readQuoteRequest()?.parameters).not.toHaveProperty("niji_version");
+});
+
 test("image picker groups universal and banana models with English banana variants on mobile", async ({
   page,
 }, testInfo) => {

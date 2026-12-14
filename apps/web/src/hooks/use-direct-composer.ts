@@ -21,13 +21,13 @@ import {
 import { directMaterialControls } from "../lib/direct-material-controls";
 import {
   defaultModelParameters,
-  isModelBoundTextParameter,
-  isModelCompatibilityParameterHidden,
-  isModelInternalParameter,
-  isModelMediaReferenceParameter,
+  generationParameterControls,
+  isEditableModelParameter,
   isUserFacingParameter,
   reconcileModelParameters,
+  setExclusiveParameter,
 } from "../lib/generation-config";
+import { partitionGenerationParameters } from "../lib/generation-parameter-groups";
 import { getReferenceImagePurposes } from "../lib/generation-inputs";
 import { inferMaterialKind } from "../lib/media-kind";
 import { validateImageBlob, validateMediaBlob } from "../lib/media-validation";
@@ -120,18 +120,14 @@ export function useDirectComposer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [models, modelId]);
 
-  const editableParameters = useMemo(
-    () =>
-      model?.parameters.filter(
-        (parameter) =>
-          !isModelBoundTextParameter(model, parameter) &&
-          !isModelInternalParameter(parameter) &&
-          !isModelMediaReferenceParameter(model, parameter) &&
-          !isModelCompatibilityParameterHidden(model, parameter) &&
-          isUserFacingParameter(parameter),
-      ) ?? [],
-    [model],
-  );
+  const editableParameters = useMemo(() => {
+    // The compact entry bar has room for the version, ratio, quality and HD.
+    // The workbench owns the rest of the creative controls.
+    const controls = model?.parameters.some((p) => p.name === "niji_version")
+      ? partitionGenerationParameters(model).quickParameters
+      : generationParameterControls(model);
+    return controls.filter((parameter) => isUserFacingParameter(parameter));
+  }, [model]);
 
   const changeMode = (next: DirectModality) => {
     if (next === mode) return;
@@ -143,7 +139,9 @@ export function useDirectComposer({
   };
 
   const setParameter = (name: string, value: unknown) =>
-    setParameters((current) => ({ ...current, [name]: value }));
+    setParameters((current) =>
+      model ? setExclusiveParameter(model, current, name, value) : current,
+    );
 
   const restoreDraft = (draft: ComposerDraft) => {
     setMode(draft.mode);
@@ -339,7 +337,14 @@ export function useDirectComposer({
     if (trimmed) query.set("prompt", trimmed);
     if (autosubmit && modality === mode) {
       if (model?.id) query.set("model", model.id);
-      for (const parameter of editableParameters) {
+      // Handoff uses the selected native field, never the combined UI label.
+      for (const parameter of model?.parameters ?? []) {
+        if (
+          !model ||
+          !isEditableModelParameter(model, parameter) ||
+          !isUserFacingParameter(parameter)
+        )
+          continue;
         const value = parameters[parameter.name];
         if (value !== undefined && value !== null && value !== "")
           query.set(`p_${parameter.name}`, JSON.stringify(value));

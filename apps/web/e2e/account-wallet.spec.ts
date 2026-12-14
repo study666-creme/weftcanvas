@@ -202,7 +202,9 @@ async function preparePage(page: Page, persistedOrder: Record<string, unknown> |
 
 async function openAccount(page: Page, name: string | RegExp = "登录画布账号") {
   await page.getByRole("button", { name }).click();
-  const dialog = page.getByRole("dialog", { name: "纬线账号" });
+  const dialog = page.getByRole("dialog", {
+    name: name === "登录画布账号" ? "登录纬线" : "纬线账号",
+  });
   await expect(dialog).toBeVisible();
   return dialog;
 }
@@ -426,6 +428,8 @@ test("画布内注册支持确认密码和待验证邮箱状态", async ({ page 
   await page.goto("/canvas");
   const dialog = await openAccount(page);
   await dialog.getByRole("tab", { name: "注册" }).click();
+  await page.setViewportSize({ width: 667, height: 375 });
+  await expect(dialog.getByRole("button", { name: "创建账号" })).toBeInViewport({ ratio: 1 });
   await dialog.getByLabel("邮箱").fill("new-creator@example.com");
   await dialog.getByLabel("密码", { exact: true }).fill("private-password");
   await dialog.getByLabel("确认密码").fill("private-password");
@@ -491,13 +495,13 @@ test("外部账号登录失败会保留表单，成功后加载动态余额、�
   );
 
   await dialog.getByLabel("邮箱").fill("creator@example.com");
-  await dialog.getByLabel("密码").fill("wrong-password");
+  await dialog.getByLabel("密码", { exact: true }).fill("wrong-password");
   await dialog.getByRole("button", { name: "进入画布", exact: true }).click();
   await expect(dialog.getByRole("alert")).toHaveText(/邮箱或密码不正确/);
   await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel("邮箱")).toHaveValue("creator@example.com");
 
-  await dialog.getByLabel("密码").fill("correct-password");
+  await dialog.getByLabel("密码", { exact: true }).fill("correct-password");
   await dialog.getByRole("button", { name: "进入画布", exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(loginBodies).toEqual([
@@ -505,17 +509,18 @@ test("外部账号登录失败会保留表单，成功后加载动态余额、�
     { email: "creator@example.com", password: "correct-password" },
   ]);
 
-  await expect(page.getByRole("button", { name: "当前积分 128.5，点击刷新" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /账号：创作者，积分 128\.5/ })).toBeVisible();
   const walletDialog = await openWallet(page, "账号：创作者");
   await expect(walletDialog.getByRole("region", { name: "积分余额" })).toContainText("128.5");
   await expect(walletDialog.getByRole("region", { name: "积分余额" })).toContainText("每日积分");
   const productList = walletDialog.getByRole("listbox", { name: "充值商品" });
-  await expect(productList.getByRole("option")).toHaveCount(4);
+  await expect(productList.getByRole("option")).toHaveCount(3);
   await expect(productList).toContainText("80 积分");
   await expect(productList).toContainText("500 积分");
-  await expect(productList).toContainText("专业会员");
   await expect(productList).toContainText("1 个额外协作者席位");
   await expect(walletDialog.getByRole("listitem")).toContainText("生成消费");
+  await walletDialog.getByRole("tab", { name: "会员权益" }).click();
+  await expect(walletDialog).toContainText("专业会员");
 });
 
 /**
@@ -1055,14 +1060,21 @@ test("钱包会话失效时重新打开登录，而不是继续显示旧积分",
   );
 
   await page.goto("/canvas");
-  const balanceButton = page.getByRole("button", { name: /当前积分 128\.5/ });
+  const balanceButton = page.getByRole("button", { name: /账号：创作者，积分 128\.5/ });
   await expect(balanceButton).toBeVisible();
-  await balanceButton.click();
+  const wallet = await openWallet(page, "账号：创作者");
+  await wallet.getByRole("button", { name: "刷新积分余额" }).click();
 
-  const dialog = page.getByRole("dialog", { name: "纬线账号" });
+  const dialog = page.getByRole("dialog", { name: "登录纬线" });
   await expect(dialog.getByLabel("邮箱")).toBeVisible();
   await expect(dialog.getByRole("alert")).toContainText("登录已过期");
-  await expect(page.getByRole("button", { name: /当前积分/ })).toHaveCount(0);
+  await expect(balanceButton).toHaveCount(0);
+  await dialog.getByRole("button", { name: /看全片/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("alert")).toContainText("登录已过期");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "登录画布账号" })).toBeVisible();
 });
 
 /**

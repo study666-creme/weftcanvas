@@ -56,10 +56,7 @@ import {
   defaultModelParameters,
   fixedMultiOutputImageCount,
   generationRequestQuantity,
-  isModelBoundTextParameter,
-  isModelCompatibilityParameterHidden,
-  isModelInternalParameter,
-  isModelMediaReferenceParameter,
+  generationParameterControls,
   modalityForNodeKind,
   quoteTokenFields,
   reconcileModelParameters,
@@ -67,6 +64,7 @@ import {
   setExclusiveParameter,
   supportsClientBatchGeneration,
 } from "../lib/generation-config";
+import { controlValue } from "../lib/image-version-control";
 import {
   collectGenerationReferences,
   collectUpstreamTextContent,
@@ -372,14 +370,9 @@ export function NodeGenerationPanel({
   }, [model, outputCountParameter]);
   const editableParameters = useMemo(
     () =>
-      model?.parameters.filter(
-        (parameter) =>
-          !isModelBoundTextParameter(model, parameter) &&
-          !isModelInternalParameter(parameter) &&
-          !isModelMediaReferenceParameter(model, parameter) &&
-          !isModelCompatibilityParameterHidden(model, parameter) &&
-          parameter.name !== outputCountParameter?.name,
-      ) ?? [],
+      generationParameterControls(model).filter(
+        (parameter) => parameter.name !== outputCountParameter?.name,
+      ),
     [model, outputCountParameter],
   );
   // Midjourney 的「后续动作」及其配套参数（父任务 ID/序号/按钮 ID/方向/倍数/画幅）
@@ -1320,7 +1313,7 @@ export function NodeGenerationPanel({
                 <GenerationParameterField
                   key={`${model.id}:${parameter.name}`}
                   parameter={parameter}
-                  value={parameters[parameter.name]}
+                  value={controlValue(parameter, parameters)}
                   disabled={false}
                   boundedDuration={modality === "video" || modality === "audio"}
                   onChange={(value) => updateParameter(parameter.name, value)}
@@ -1422,7 +1415,7 @@ export function NodeGenerationPanel({
               <CompactGenerationParameter
                 key={`${model?.id ?? "model"}:${parameter.name}`}
                 parameter={parameter}
-                value={parameters[parameter.name]}
+                value={controlValue(parameter, parameters)}
                 disabled={generationLocked}
                 boundedDuration={modality === "video" || modality === "audio"}
                 onChange={(value) => updateParameter(parameter.name, value)}
@@ -1497,7 +1490,7 @@ export function NodeGenerationPanel({
                         <GenerationParameterField
                           key={`${model?.id ?? "model"}:${parameter.name}`}
                           parameter={parameter}
-                          value={parameters[parameter.name]}
+                          value={controlValue(parameter, parameters)}
                           disabled={generationLocked}
                           boundedDuration={modality === "video" || modality === "audio"}
                           showHint
@@ -1756,7 +1749,7 @@ export function NodeGenerationPanel({
               <GenerationParameterField
                 key={`${model.id}:${parameter.name}`}
                 parameter={parameter}
-                value={parameters[parameter.name]}
+                value={controlValue(parameter, parameters)}
                 disabled={generationLocked}
                 boundedDuration={modality === "video" || modality === "audio"}
                 showHint

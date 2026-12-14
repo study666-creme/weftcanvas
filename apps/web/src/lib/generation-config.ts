@@ -7,6 +7,7 @@ import type {
 } from "@weftcanvas/contracts";
 
 import { normalizeBoundedDurationValue } from "../components/generation-parameter-field";
+import { imageVersionControls, resolveVersionChoice } from "./image-version-control";
 import { mediaAspectRatioParameterNames, type DefaultNodeAspectRatio } from "./node-size";
 
 const PRIMARY_TEXT_PARAMETERS = new Set(["prompt", "text", "input"]);
@@ -187,6 +188,23 @@ export function isModelCompatibilityParameterHidden(model: PublicModel, paramete
   return canonicalParameterName(model, parameter.name) !== parameter.name;
 }
 
+export function isEditableModelParameter(model: PublicModel, parameter: ModelParameter) {
+  return (
+    !isModelBoundTextParameter(model, parameter) &&
+    !isModelInternalParameter(parameter) &&
+    !isModelMediaReferenceParameter(model, parameter) &&
+    !isModelCompatibilityParameterHidden(model, parameter)
+  );
+}
+
+/** Display-only projection. Persistence and submission use the real catalog fields. */
+export function generationParameterControls(model: PublicModel | null | undefined) {
+  if (!model) return [];
+  return imageVersionControls(model).filter((parameter) =>
+    isEditableModelParameter(model, parameter),
+  );
+}
+
 /**
  * Parameters the canvas exposes to end users. Canvas users only collect the
  * finished result — they never pick a transport/response format or raw pixel
@@ -316,7 +334,7 @@ export function composeModelParameters(
         model,
         parameter,
         Object.hasOwn(synchronized, parameter.name) ? synchronized[parameter.name] : undefined,
-        parameter.default,
+        useOptionalDefault(parameter, synchronized) ? parameter.default : undefined,
         // 只给「必填但目录没给默认值」的枚举兜底第一项；可选枚举（如 Midjourney 的
         // 后续动作/平移方向/融图画幅）不填就绝不提交——以前一律兜底 options[0]，
         // 普通生成会携带 action=upscale 等二次操作参数，语义完全错误。
@@ -377,6 +395,7 @@ export function setExclusiveParameter(
   name: string,
   value: unknown,
 ) {
+  ({ name, value } = resolveVersionChoice(model, name, value));
   const canonicalName = canonicalParameterName(model, name);
   const next = { ...current, [canonicalName]: value };
   if (canonicalName !== name) delete next[name];
@@ -482,6 +501,15 @@ function normalizeModelParameterValue(
     : value;
 }
 
+// A saved alternate (e.g. Niji) must survive defaulting on reload and again
+// at submission. Required values are still enforced by the catalog.
+function useOptionalDefault(parameter: ModelParameter, values: Record<string, unknown>) {
+  return (
+    parameter.required ||
+    !parameter.mutuallyExclusiveWith.some((name) => values[name] !== undefined)
+  );
+}
+
 function canonicalizeConfiguredValues(
   model: PublicModel,
   current: Record<string, unknown>,
@@ -518,7 +546,7 @@ function canonicalizeConfiguredValues(
         if (ratio !== undefined) values.push(ratio);
       }
     }
-    if (includeDefaults) {
+    if (includeDefaults && useOptionalDefault(parameter, current)) {
       for (const candidate of candidates) {
         // 与 composeModelParameters 同一口径：可选枚举不默认第一项，避免把
         // 「后续动作/平移方向」这类二次操作参数悄悄预选进面板状态。
