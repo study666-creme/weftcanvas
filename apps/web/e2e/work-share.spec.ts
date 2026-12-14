@@ -212,13 +212,17 @@ test("原画布在矮屏与手机上查看长提示词，定位栏不会遮住�
   }
 });
 
-async function openOverview(page: Page) {
+async function openOverview(page: Page, stillPrompt?: string) {
   // Real projects start far below the compact threshold: selection must
   // work on the thumbnails, not just via the node locator at bottom right.
   const graph = {
     ...canvas,
     nodes: [
-      ...canvas.nodes.map((n, i) => ({ ...n, position: { x: i * 890, y: 0 } })),
+      ...canvas.nodes.map((n, i) => ({
+        ...n,
+        prompt: n.kind === "image" ? (stillPrompt ?? n.prompt) : n.prompt,
+        position: { x: i * 890, y: 0 },
+      })),
       {
         ...shape,
         id: "n3",
@@ -229,6 +233,7 @@ async function openOverview(page: Page) {
         position: { x: 2550, y: 490 },
       },
     ],
+    groups: [{ ...canvas.groups[0]!, nodeIds: ["n0", "n1", "n2"] }],
     assets: [
       ...canvas.assets,
       {
@@ -279,12 +284,15 @@ async function openOverview(page: Page) {
 test("按下再松开仍选中只读节点，查看与复制提示词不启动影音", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-write", "clipboard-read"]);
   const { board, node, detail, requests } = await openOverview(page);
+  const camera = board.locator(".react-flow__viewport");
+  const before = await camera.getAttribute("style");
   // Leave a paint between down and up to catch the editor's drag shield.
   await node("终点").click({ delay: 100 });
   await expect(detail.getByLabel("提示词与说明")).toHaveText("向前缓缓推进。");
   await expect(detail.getByLabel("模型与参数")).toContainText("cinema");
   await expect(node("终点")).toHaveClass(/selected/);
-  await expect.poll(async () => (await node("终点").boundingBox())!.width).toBeGreaterThan(235);
+  await expect(detail).toHaveCSS("opacity", "1");
+  await expect(camera).toHaveAttribute("style", before!);
   await node("展开提示词").click();
   await node("复制节点文字").click();
   await expect
@@ -300,6 +308,91 @@ test("按下再松开仍选中只读节点，查看与复制提示词不启动�
   expect(requests.filter((k) => !k.startsWith("a0"))).toEqual([]);
 });
 
+test("没有原词的图片不借用下游提示词和参数，光标可见、视角不跳，平移缩放和聚焦独立", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-write", "clipboard-read"]);
+  await page.setViewportSize({ width: 1140, height: 784 });
+  const { board, node, detail, requests } = await openOverview(page, "");
+  const camera = board.locator(".react-flow__viewport");
+  const pose = () => camera.evaluate((el: HTMLElement) => el.style.transform);
+  const pan = board.locator(".react-flow__pane");
+  const zoom = () => board.getByLabel("画布缩放").getAttribute("aria-valuetext");
+  const start = await pose();
+  const percent = await zoom();
+  await page.mouse.move(56, 302);
+  await expect(page.locator("html")).toHaveClass(/has-wc-cursor/);
+  await expect(pan).toHaveCSS("cursor", "grab");
+  const image = node("河岸").locator("img");
+  await image.hover();
+  await expect(image).toHaveCSS("cursor", "pointer");
+  await image.click({ delay: 95 });
+  const text = detail.getByLabel("提示词与说明");
+  await expect(text).toHaveCount(0);
+  await expect(detail).toContainText("这张图片没有单独公开的提示词。");
+  await expect(detail).not.toContainText("向前缓缓推进。");
+  await expect(detail.getByLabel("模型与参数")).not.toContainText("cinema");
+  await expect(node("复制节点文字")).toHaveCount(0);
+  await expect(node("展开提示词")).toHaveCount(0);
+  // Catch the former delayed auto-focus even if the pointer never moves.
+  await page.waitForTimeout(610);
+  expect(await pose()).toEqual(start);
+  await node("输出视频 · 终点").click();
+  await expect(node("终点")).toHaveClass(/selected/);
+  await expect(text).toHaveText("向前缓缓推进。");
+  await expect(text).toHaveCSS("cursor", "text");
+  await expect(detail.getByLabel("模型与参数")).toContainText("cinema");
+  await node("复制节点文字").click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe("向前缓缓推进。");
+  expect(await pose()).toEqual(start);
+  await page.mouse.move(36, 284);
+  await page.mouse.down();
+  await page.mouse.move(113, 365, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(pose).not.toBe(start);
+  const dragged = await pose();
+  await page.mouse.wheel(0, 168);
+  await expect.poll(pose).not.toBe(dragged);
+  expect(await zoom()).toBe(percent);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  await expect.poll(zoom).not.toBe(percent);
+  await expect(detail).toBeVisible();
+  await node("聚焦节点").click();
+  await expect.poll(async () => (await node("终点").boundingBox())!.width).toBeGreaterThan(235);
+  expect(requests.filter((key) => !key.startsWith("a0"))).toEqual([]);
+});
+
+test("静帧复现词标明来源，展开和复制只取该图正文，不混入运镜和视频参数", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-write", "clipboard-read"]);
+  const body = "河面上的白帆，一缕月光在左上角。";
+  const { node, detail, requests } = await openOverview(
+    page,
+    "【静帧复现词 · 按画面整理，非生成原词】\n" + body,
+  );
+  await node("河岸").click();
+  await expect(detail).toContainText("按画面整理，非生成原词");
+  await expect(detail.getByLabel("提示词与说明")).toHaveText(body);
+  await expect(detail).not.toContainText("cinema");
+  await node("展开提示词").click();
+  await node("复制节点文字").click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(body);
+  await page.keyboard.press("Escape");
+  await node("输出视频 · 终点").click();
+  await expect(detail.getByLabel("提示词与说明")).toHaveText("向前缓缓推进。");
+  await expect(detail).not.toContainText("静帧复现词");
+  await node("参考图1 · 河岸").click();
+  await expect(detail.getByLabel("提示词与说明")).toHaveText(body);
+  expect(requests.filter((key) => !key.startsWith("a0"))).toEqual([]);
+});
+
 test("总览双击开原图，滚轮缩放与拖动只改变图片，Esc 返回原节点", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 620 });
   const { board, node, detail, requests } = await openOverview(page);
@@ -308,6 +401,7 @@ test("总览双击开原图，滚轮缩放与拖动只改变图片，Esc 返回�
   const viewer = page.getByRole("dialog", { name: "素材预览 · 河岸" });
   const image = viewer.getByRole("img");
   await expect(image).toBeVisible();
+  await expect(viewer.locator(".wc-original-photo")).toHaveCSS("cursor", "zoom-in");
   expect(requests).toContain("a0");
   const first = (await image.boundingBox())!;
   await viewer.getByRole("button", { name: "放大图片" }).click();
@@ -385,11 +479,11 @@ test.describe("触屏只读画布", () => {
     test.skip(browserName !== "chromium", "Requires simulated multi-touch");
     await page.emulateMedia({ reducedMotion: "reduce" });
     const { board, node, detail } = await openOverview(page);
-    await node("河岸").tap();
-    await expect(detail).toBeVisible();
-    await expect.poll(async () => (await node("河岸").boundingBox())!.width).toBeGreaterThan(300);
     const camera = board.locator(".react-flow__viewport");
     const start = await camera.getAttribute("style");
+    await node("河岸").tap();
+    await expect(detail).toBeVisible();
+    await expect(camera).toHaveAttribute("style", start!);
     await node("放大原图").tap();
     const viewer = page.getByRole("dialog", { name: "素材预览 · 河岸" });
     const img = viewer.getByRole("img");
@@ -414,10 +508,12 @@ test.describe("触屏只读画布", () => {
   });
 
   test("单点小音频卡查看提示词，素材失效可重试和返回", async ({ page }) => {
-    const { node, detail, requests } = await openOverview(page);
+    const { node, detail, requests, board } = await openOverview(page);
+    const camera = board.locator(".react-flow__viewport");
+    const start = await camera.getAttribute("style");
     await node("水声").tap();
     await expect(detail.getByLabel("提示词与说明")).toHaveText("先听水声。");
-    await expect.poll(async () => (await node("水声").boundingBox())!.width).toBeGreaterThan(180);
+    await expect(camera).toHaveAttribute("style", start!);
     expect(requests).not.toContain("a2");
     await node("预览音频").tap();
     const viewer = page.getByRole("dialog", { name: "素材预览 · 水声" });

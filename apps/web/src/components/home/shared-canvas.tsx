@@ -1,11 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import {
-  Background,
-  BackgroundVariant,
-  ReactFlow,
-  ViewportPortal,
-  type ReactFlowInstance,
-} from "@xyflow/react";
+import { PanOnScrollMode, ReactFlow, ViewportPortal, type ReactFlowInstance } from "@xyflow/react";
 import { Copy, LoaderCircle } from "lucide-react";
 import type { PublicCanvas } from "@weftcanvas/contracts";
 import { canvasAssetUrl } from "../../lib/api-client";
@@ -18,7 +12,7 @@ import { ZoomControl } from "../zoom-control";
 import { CanvasMiniMap } from "../canvas-mini-map";
 import { CanvasEdgePath } from "../canvas-edge-path";
 import { CanvasEdgeRuntimeContext } from "../canvas-node-runtime-context";
-import { CanvasZoomDotGrid } from "../canvas-background";
+import { CanvasOrbitChart, CanvasRegistrationGrid, CanvasZoomDotGrid } from "../canvas-background";
 import { CanvasStarfield } from "../canvas-starfield";
 import { CanvasWaterSurface } from "../canvas-water-surface";
 import { ShareLink } from "../share-link";
@@ -33,6 +27,7 @@ const nodeTypes = { weftcanvas: SharedCanvasNode };
 const edgeTypes = { weftcanvas: CanvasEdgePath };
 const fit = { maxZoom: 1.05, padding: 0.18 };
 const empty = new Set<string>();
+const zoomKeys = ["Control", "Meta"];
 
 // On a short landscape screen, leave the right column to the prompt. On
 // taller screens the prompt follows the selected node, as in the editor.
@@ -90,9 +85,6 @@ export default function SharedCanvas({
   const [active, select] = useState<string | null>(null);
   const [enlarged, enlarge] = useState(false);
   const [previewAt, setPreviewAt] = useState<number | null>(null);
-  const focusTimer = useRef(0);
-  const cancelFocus = () => window.clearTimeout(focusTimer.current);
-  useEffect(() => () => window.clearTimeout(focusTimer.current), []);
   const [progress, report] = useState(0);
   const [failure, setFailure] = useState("");
   const [miniMap, toggleMap] = useState(false);
@@ -193,19 +185,33 @@ export default function SharedCanvas({
       { duration: prefersInstantMotion() ? 0 : 220 },
     );
   };
+  // Select and play in place, even at thumbnail scale. Only explicit
+  // navigation is allowed to move the camera, never a timer or a play event.
   const inspect = (id: string | null, center = false) => {
-    cancelFocus();
     select(id);
     enlarge(false);
     setPreviewAt(null);
     if (id && center) focusNode(id);
   };
-  const needsFocus = () => compactLandscape() || (canvas.current?.getZoom() ?? 1) < 0.62;
+  const followLink = (id: string) => {
+    const flow = canvas.current;
+    const item = byId.get(id)?.data.item;
+    if (!flow || !item) return;
+    const view = flow.getViewport();
+    const x = view.x + (item.position.x + item.width / 2) * view.zoom;
+    const y = view.y + (item.position.y + item.height / 2) * view.zoom;
+    inspect(id);
+    if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) {
+      void flow.setCenter(item.position.x + item.width / 2, item.position.y + item.height / 2, {
+        zoom: view.zoom,
+        duration: prefersInstantMotion() ? 0 : 180,
+      });
+    }
+  };
   useEffect(() => {
     const dismiss = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || !active || previewAt !== null) return;
       event.preventDefault();
-      window.clearTimeout(focusTimer.current);
       if (enlarged) enlarge(false);
       else select(null);
     };
@@ -231,7 +237,6 @@ export default function SharedCanvas({
     }
   };
   const preview = (id: string) => {
-    cancelFocus();
     let time = 0;
     root.current
       ?.querySelectorAll<HTMLMediaElement>(".react-flow__node video,.react-flow__node audio")
@@ -248,15 +253,12 @@ export default function SharedCanvas({
       className="wc-original wc-workspace"
       aria-label="只读创作画布"
       ref={root}
-      onPointerDownCapture={cancelFocus}
-      onWheelCapture={cancelFocus}
-      onKeyDownCapture={cancelFocus}
       onPlayCapture={(event) => {
         root.current?.querySelectorAll<HTMLMediaElement>("video,audio").forEach((m) => {
           if (m !== event.target && !m.paused) m.pause();
         });
         const id = (event.target as Element).closest(".react-flow__node")?.getAttribute("data-id");
-        if (id && (id !== active || needsFocus())) inspect(id, needsFocus());
+        if (id && id !== active) inspect(id);
       }}
     >
       <div className="wc-original-map wc-flow-shell" data-canvas-background={background}>
@@ -276,10 +278,6 @@ export default function SharedCanvas({
             onNodeClick={(e, n) => {
               if ((e.target as Element).closest("button,input")) return;
               inspect(n.id);
-              // Details appear immediately. Keep the hit target still until a
-              // possible second press; another gesture cancels the camera move.
-              if (needsFocus() && e.detail <= 1)
-                focusTimer.current = window.setTimeout(() => focusNode(n.id), 320);
             }}
             onNodeDoubleClick={(e, n) => {
               if ((e.target as Element).closest("button,input")) return;
@@ -297,7 +295,7 @@ export default function SharedCanvas({
               const id = el.getAttribute("data-id");
               if (id) {
                 event.preventDefault();
-                inspect(id, true);
+                inspect(id);
               }
             }}
             nodesDraggable={false}
@@ -307,9 +305,14 @@ export default function SharedCanvas({
             deleteKeyCode={null}
             selectionKeyCode={null}
             disableKeyboardA11y
+            autoPanOnNodeFocus={false}
             zoomOnDoubleClick={false}
             panOnDrag
-            paneClickDistance={4}
+            paneClickDistance={6}
+            panActivationKeyCode="Space"
+            panOnScroll
+            panOnScrollMode={PanOnScrollMode.Free}
+            zoomActivationKeyCode={zoomKeys}
             noPanClassName="nodrag"
             noWheelClassName="wc-node-prompt-composer"
             zoomOnScroll
@@ -317,29 +320,16 @@ export default function SharedCanvas({
             preventScrolling
             proOptions={{ hideAttribution: true }}
           >
-            {background === "zoom-dots" ? (
+            {background === "orbit" ? (
+              <CanvasOrbitChart />
+            ) : background === "zoom-dots" ? (
               <CanvasZoomDotGrid />
             ) : background === "starfield" ? (
               <CanvasStarfield />
             ) : background === "water" ? (
               <CanvasWaterSurface />
             ) : background === "layered-grid" ? (
-              <>
-                <Background
-                  id="canvas-dot-field"
-                  variant={BackgroundVariant.Lines}
-                  gap={light ? 32 : 30}
-                  size={1}
-                  color={light ? "#c7ccc7" : "#252826"}
-                />
-                <Background
-                  id="canvas-dot-depth"
-                  variant={BackgroundVariant.Dots}
-                  gap={light ? 128 : 120}
-                  size={light ? 1.3 : 1.45}
-                  color={light ? "#a9b0aa" : "#343a36"}
-                />
-              </>
+              <CanvasRegistrationGrid />
             ) : null}
             <ViewportPortal>{groups}</ViewportPortal>
             <CanvasMiniMap open={miniMap} theme={light ? "light" : "dark"} />
@@ -351,7 +341,9 @@ export default function SharedCanvas({
                 nodes={nodes}
                 inputs={links.inputs}
                 outputs={links.outputs}
-                onInspect={(id) => inspect(id, true)}
+
+                onInspect={followLink}
+                onFocus={() => focusNode(chosen.id)}
                 onClose={() => inspect(null)}
                 onExpand={() => preview(chosen.id)}
                 enlarged={enlarged}

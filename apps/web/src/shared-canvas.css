@@ -78,8 +78,13 @@ dialog.wc-screening:has(.is-original) {
   content: none;
 }
 .wc-original-map .react-flow__node,
-.wc-original-map .wc-node-type-label {
+.wc-original-map .wc-node-type-label,
+.wc-original-map .wc-node-media-frame,
+.wc-original-map .wc-node-media-frame img {
   cursor: pointer;
+}
+.wc-original-map .react-flow__pane.dragging .react-flow__node * {
+  cursor: grabbing;
 }
 .wc-original-map .wc-group-frame,
 .wc-original-map .wc-group-frame *,
@@ -144,6 +149,10 @@ dialog.wc-screening:has(.is-original) {
   z-index: 38;
   max-height: calc(100dvh - 2 * var(--reader-gutter));
 }
+.wc-original-inspector[data-outside]:not(.wc-node-prompt-shell--expanded) {
+  visibility: hidden;
+  pointer-events: none;
+}
 /* The editor anchors to its node. In the public viewer the navigation and
    copy bars occupy the corners as well; keep the inspector between them. */
 .wc-original-inspector:not(.wc-node-prompt-shell--expanded) {
@@ -156,11 +165,18 @@ dialog.wc-screening:has(.is-original) {
 }
 .wc-original-inspector .wc-node-prompt-composer {
   max-height: calc(100dvh - 2 * var(--reader-gutter));
-  grid-auto-rows: max-content;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   scrollbar-width: thin;
 }
+.wc-original-inspector .wc-node-prompt-composer > :not(.wc-node-prompt-row) {
+  flex-shrink: 0;
+}
 @media (max-width: 619px), (min-height: 681px) {
+  .wc-original-inspector[data-overview]:not(.wc-node-prompt-shell--expanded) {
+    width: min(616px, calc(100vw - 32px));
+  }
   .wc-original-inspector:not(.wc-node-prompt-shell--expanded) .wc-node-prompt-composer {
     max-height: min(var(--reader-room), calc(100dvh - 2 * var(--reader-gutter)));
   }
@@ -235,6 +251,24 @@ dialog.wc-screening:has(.is-original) {
 }
 .wc-original-inspector .wc-node-reference-chips {
   grid-template-columns: 84px minmax(0, 1fr);
+  border-top: 1px solid var(--wc-border);
+  border-bottom: 0;
+}
+.wc-original-source,
+.wc-original-no-text {
+  padding: 11px 16px;
+  color: var(--wc-text-secondary);
+  font-size: 12px;
+}
+.wc-original-source {
+  padding: 8px 16px 0;
+  font-weight: 500;
+}
+.wc-original-inspector footer button {
+  color: var(--wc-text);
+  font-weight: 520;
+  padding-inline: 9px;
+  background: var(--wc-surface-muted);
 }
 .wc-original-refs,
 .wc-original-outputs {
@@ -290,20 +324,34 @@ dialog.wc-screening:has(.is-original) {
 .wc-original-inspector .wc-node-prompt-row {
   /* No editor toolbar or input area is needed in the read-only surface. */
   height: auto;
-  min-height: 0;
+  min-height: 52px;
   max-height: none;
+  border-radius: 0;
 }
 .wc-original-inspector.wc-node-prompt-shell--expanded .wc-node-prompt-row {
   height: auto;
 }
 .wc-original-inspector.wc-node-prompt-shell--expanded .wc-node-prompt-editor {
-  max-height: clamp(76px, calc(100dvh - 2 * var(--reader-gutter) - 165px), min(56dvh, 540px));
+  max-height: clamp(76px, calc(100dvh - 2 * var(--reader-gutter) - 196px), min(56dvh, 540px));
   padding: 18px 46px 20px 22px;
 }
 .wc-original-inspector footer {
+  order: 1;
   border-top: 1px solid var(--wc-border);
   justify-content: space-between;
   padding: 7px 10px 7px 16px;
+}
+.wc-original-inspector[data-tight] .wc-node-reference-chips {
+  order: 2;
+  height: 50px;
+}
+.wc-original-inspector[data-tight] :is(.wc-node-reference-chips-track, .wc-node-reference-chip) {
+  height: 38px;
+}
+.wc-original-inspector[data-tight] .wc-node-reference-chip {
+  width: 42px;
+  min-width: 42px;
+  flex-basis: 42px;
 }
 .wc-original-inspector footer div {
   display: flex;
@@ -606,5 +654,16 @@ dialog.wc-original-overlay {
   }
   .wc-original-inspector .wc-node-reference-chip {
     height: 42px;
+  }
+  .wc-original-inspector footer small {
+    display: none;
+  }
+  .wc-original-inspector footer {
+    font-size: 11px;
+    padding-block: 4px;
+  }
+  .wc-original-inspector .wc-node-prompt-editor {
+    line-height: 1.5;
+    padding-block: 6px;
   }
 }

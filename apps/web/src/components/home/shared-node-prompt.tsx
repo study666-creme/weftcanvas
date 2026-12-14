@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { useStoreApi } from "@xyflow/react";
+import { useReactFlow, useStoreApi } from "@xyflow/react";
+import { publicNodePrompt } from "../../lib/public-node-prompts";
 import {
   ChevronLeft,
   ChevronRight,
@@ -62,6 +63,7 @@ type Props = {
   inputs: SharedNode[];
   outputs: SharedNode[];
   onInspect: (id: string) => void;
+  onFocus: () => void;
   onClose: () => void;
   onExpand: () => void;
   enlarged: boolean;
@@ -73,6 +75,7 @@ export function SharedNodePrompt({
   inputs,
   outputs,
   onInspect,
+  onFocus,
   onClose,
   onExpand,
   enlarged,
@@ -80,28 +83,72 @@ export function SharedNodePrompt({
 }: Props) {
   const current = nodes[index]!;
   const { item, asset } = current.data;
+  const { text: prompt, label } = publicNodePrompt(item);
+  const hasPrompt = !!prompt.trim();
+  const isText = item.kind === "text";
   const shell = useRef<HTMLDivElement>(null);
   const [feedback, notify] = useState<"copied" | "manual" | null>(null);
   // Unlike the editor, this is a full-screen, immutable graph. Anchor from
   // the same transform as the node: measuring the previous DOM frame while
   // jumping between nodes or resizing can leave the reader on top of a shot.
   const flow = useStoreApi();
+  const { getViewport, setViewport } = useReactFlow();
   useLayoutEffect(() => {
     const box = shell.current;
     if (!box) return;
+    // The scrollable prompt consumes ordinary wheel events. A modified
+    // wheel still zooms the canvas at the pointer, not the whole webpage.
+    const zoomAtPointer = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (box.classList.contains("wc-node-prompt-shell--expanded")) return;
+      const { minZoom, maxZoom } = flow.getState();
+      const current = getViewport();
+      const zoom = Math.min(
+        maxZoom,
+        Math.max(minZoom, current.zoom * 1.1 ** (-event.deltaY / 100)),
+      );
+      const ratio = zoom / current.zoom;
+      void setViewport({
+        x: event.clientX - (event.clientX - current.x) * ratio,
+        y: event.clientY - (event.clientY - current.y) * ratio,
+        zoom,
+      });
+    };
+    box.addEventListener("wheel", zoomAtPointer, { passive: false });
+    return () => box.removeEventListener("wheel", zoomAtPointer);
+  }, [flow, getViewport, setViewport]);
+  useLayoutEffect(() => {
+    const box = shell.current;
+    if (!box) return;
+    const compact = window.matchMedia("(min-width: 620px) and (max-height: 680px)");
     let height = 0;
     const position = ([x, y, zoom]: [number, number, number]) => {
       const center = x + (item.position.x + item.width / 2) * zoom;
       const top = y + item.position.y * zoom;
       const bottom = top + item.height * zoom;
       const gutter = window.innerWidth <= 720 ? 60 : 80;
-      // Keep the second press on the thumbnail. When neither side fits
-      // the whole inspector it can scroll until the camera settles.
+      // Follow the node without pinning an off-screen selection to the
+      // viewport. An expanded reader stays available until explicitly closed.
+      box.toggleAttribute(
+        "data-outside",
+        center + (item.width * zoom) / 2 < 0 ||
+          center - (item.width * zoom) / 2 > window.innerWidth ||
+          bottom < 0 ||
+          top > window.innerHeight,
+      );
+      box.toggleAttribute("data-overview", zoom < 0.62);
       const above = top - gutter - 14;
       const below = window.innerHeight - gutter - bottom - 14;
+      const room = Math.max(above, below);
+      box.toggleAttribute(
+        "data-tight",
+        (compact.matches ? window.innerHeight - gutter * 2 : room) < 255,
+      );
       const up = below < height && above > below;
       const yPos = up ? top - height - 14 : bottom + 14;
-      box.style.setProperty("--reader-room", Math.floor(Math.max(160, above, below)) + "px");
+      box.style.setProperty("--reader-room", Math.floor(Math.max(176, room)) + "px");
       box.style.setProperty("--reader-center", Math.round(center) + "px");
       box.style.setProperty("--reader-y", Math.round(yPos) + "px");
       box.toggleAttribute("data-reader-left", center > window.innerWidth / 2);
@@ -112,6 +159,7 @@ export function SharedNodePrompt({
     };
     const observer = new ResizeObserver(resize);
     observer.observe(box);
+    window.addEventListener("resize", resize);
     resize();
     box.dataset.positioned = "true";
     const stop = flow.subscribe((state, previous) => {
@@ -119,13 +167,15 @@ export function SharedNodePrompt({
     });
     return () => {
       observer.disconnect();
+      window.removeEventListener("resize", resize);
       stop();
     };
   }, [flow, item]);
   const refs = inputs.filter(
     (n) =>
       n.data.asset?.kind === "image" &&
-      (item.referenceMode !== "explicit" || item.references.includes(n.id)),
+      (item.references.includes(n.id) ||
+        (item.referenceMode !== "explicit" && hasPrompt && !label)),
   );
   const sources = inputs.filter((n) => !refs.includes(n));
   const move = (offset: number) =>
@@ -141,7 +191,7 @@ export function SharedNodePrompt({
   const previewLabel = item.kind === "image" ? "放大原图" : "预览" + stepName[item.kind];
   async function copyPrompt() {
     try {
-      await navigator.clipboard.writeText(item.prompt);
+      await navigator.clipboard.writeText(prompt);
       notify("copied");
     } catch {
       notify("manual");
@@ -167,12 +217,7 @@ export function SharedNodePrompt({
             <small>
               {index + 1} / {nodes.length}
             </small>
-            <button
-              type="button"
-              aria-label="聚焦节点"
-              title="聚焦节点"
-              onClick={() => onInspect(current.id)}
-            >
+            <button type="button" aria-label="聚焦节点" title="聚焦节点" onClick={onFocus}>
               <Focus />
             </button>
             {asset && (
@@ -207,6 +252,36 @@ export function SharedNodePrompt({
               <X />
             </button>
           </div>
+          {label && <div className="wc-original-source">{label}</div>}
+          {hasPrompt ? (
+            <div className="wc-node-prompt-row">
+              <button
+                type="button"
+                className="wc-node-prompt-expand"
+                aria-label={enlarged ? "收起提示词" : "展开提示词"}
+                title={enlarged ? "收起提示词" : "展开提示词"}
+                onClick={() => onEnlarge(!enlarged)}
+              >
+                {enlarged ? <Minimize2 /> : <Maximize2 />}
+              </button>
+              <div
+                key={item.id}
+                className="wc-node-prompt-editor"
+                aria-label={isText ? "文本" : "提示词与说明"}
+                tabIndex={0}
+              >
+                {prompt}
+              </div>
+            </div>
+          ) : (
+            <div className="wc-original-no-text">
+              {isText
+                ? "此节点没有公开文字。"
+                : item.kind === "image"
+                  ? "这张图片没有单独公开的提示词。"
+                  : "此节点没有单独公开提示词。"}
+            </div>
+          )}
           {!!(inputs.length || outputs.length) && (
             <div className="wc-node-reference-chips">
               <div className="wc-node-reference-chips-header">
@@ -252,39 +327,19 @@ export function SharedNodePrompt({
               </div>
             </div>
           )}
-          {!!item.prompt && (
-            <div className="wc-node-prompt-row">
-              <button
-                type="button"
-                className="wc-node-prompt-expand"
-                aria-label={enlarged ? "收起提示词" : "展开提示词"}
-                title={enlarged ? "收起提示词" : "展开提示词"}
-                onClick={() => onEnlarge(!enlarged)}
-              >
-                {enlarged ? <Minimize2 /> : <Maximize2 />}
-              </button>
-              <div
-                className="wc-node-prompt-editor"
-                aria-label={item.kind === "text" ? "文本" : "提示词与说明"}
-                tabIndex={0}
-              >
-                {item.prompt}
-              </div>
-            </div>
-          )}
           <footer>
             <div aria-label="模型与参数">
               {args.length > 0 && <span>{args.join(" · ")}</span>}
               {details.length > 0 && <small>{details.join(" · ")}</small>}
             </div>
-            {item.prompt && (
+            {hasPrompt && (
               <button type="button" aria-label="复制节点文字" onClick={() => void copyPrompt()}>
                 {feedback === "copied" ? <Check /> : <Copy />}
                 {feedback === "copied"
                   ? "已复制"
                   : feedback === "manual"
                     ? "请选中文字复制"
-                    : item.kind === "text"
+                    : isText
                       ? "复制文本"
                       : "复制提示词"}
               </button>

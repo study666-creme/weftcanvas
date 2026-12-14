@@ -1,14 +1,16 @@
 /* Never pair a document-wide :has() with a universal descendant here.
    Adding a toolbar or a single handle would invalidate the entire graph. */
 .has-wc-cursor,
-.has-wc-cursor * {
+.has-wc-cursor :where(:not(dialog, dialog *)) {
   cursor: none !important;
 }
 
+/* A modal is painted above the custom pointer. "revert" on descendants
+   inherited the body's hidden cursor. Stop the inheritance at the dialog
+   itself and leave grab, text, zoom and button cursors to their controls. */
 .has-wc-cursor dialog[open],
-.has-wc-cursor dialog[open] *,
 .has-wc-cursor dialog[open]::backdrop {
-  cursor: revert !important;
+  cursor: auto;
 }
 
 .has-wc-cursor audio,
